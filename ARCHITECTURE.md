@@ -1,4 +1,4 @@
-## Architecture
+# Architecture
 
 ```
 project-graph-mcp/
@@ -46,20 +46,11 @@ project-graph-mcp/
 │   │   └── cli-handlers.js      # CLI command handlers
 │   ├── mcp/                     # MCP protocol
 │   │   ├── mcp-server.js        # MCP server + response hints
-│   │   ├── tool-defs.js         # MCP tool schemas (18 grouped tools)
+│   │   ├── tool-defs.js         # MCP tool schemas (19 grouped tools)
 │   │   └── tools.js             # Graph tools (skeleton, expand, deps)
 │   └── network/                 # Server & networking
 │       ├── server.js            # Entry point (CLI/MCP/Serve mode switch)
-│       ├── backend.js           # Background backend process
-│       ├── backend-lifecycle.js # Port file management + stdio proxy
-│       ├── web-server.js        # HTTP + WebSocket server for web UI
-│       ├── local-gateway.js     # Multi-project gateway registry
-│       └── mdns.js              # mDNS/DNS-SD service advertisement
-├── web/                         # Web dashboard
-│   ├── index.html / dashboard.html
-│   ├── app.js / dashboard.js    # Application entry points
-│   ├── state.js                 # WebSocket state management
-│   └── panels/                  # UI components (Symbiote.js)
+│       └── backend-lifecycle.js # Port file management + stdio proxy
 ├── rules/                       # Pre-built rule sets (JSON)
 ├── vendor/
 │   ├── acorn.mjs                # AST parser (MIT, vendored)
@@ -67,15 +58,10 @@ project-graph-mcp/
 │   └── terser.mjs               # JS minifier (BSD, vendored)
 ├── tests/
 │   ├── parser.test.js           # AST parser + graph builder
-│   ├── mcp.test.js              # MCP tool integration
 │   ├── compact.test.js          # Compact/beautify, ctx-to-jsdoc
-│   ├── consolidated.test.js     # Analysis tools tests
+│   ├── roundtrip.test.js        # E2E roundtrip compiler tests
+│   ├── graph-metadata.test.js   # Sidecar metadata schema tests
 │   └── orm.test.js              # ORM/SQL test cases
-├── docs/                        # Public documentation
-│   ├── ROADMAP.md
-│   ├── examples/                # AGENT_ROLE templates
-│   └── references/              # Framework reference docs
-└── dev-docs/                    # Internal R&D (not public)
-    ├── ideas/                   # Feature research & design docs
-    └── prototypes/              # Experimental code
+└── docs/                        # Public documentation
+    └── examples/                # AGENT_ROLE templates
 ```

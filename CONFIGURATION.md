@@ -13,7 +13,7 @@ Configuration examples for popular MCP clients (2026).
   "mcpServers": {
     "project-graph": {
       "command": "node",
-      "args": ["/path/to/project-graph-mcp/src/server.js"],
+      "args": ["/path/to/project-graph-mcp/src/network/server.js"],
       "env": {}
     }
   }
@@ -27,7 +27,7 @@ Configuration examples for popular MCP clients (2026).
   "mcpServers": {
     "project-graph": {
       "command": "node",
-      "args": ["/path/to/project-graph-mcp/src/server.js"]
+      "args": ["/path/to/project-graph-mcp/src/network/server.js"]
     }
   }
 }
@@ -40,7 +40,7 @@ Configuration examples for popular MCP clients (2026).
   "context_servers": {
     "project-graph": {
       "command": "node",
-      "args": ["/path/to/project-graph-mcp/src/server.js"]
+      "args": ["/path/to/project-graph-mcp/src/network/server.js"]
     }
   }
 }
@@ -53,7 +53,7 @@ Configuration examples for popular MCP clients (2026).
   "servers": {
     "project-graph": {
       "command": "node",
-      "args": ["/path/to/project-graph-mcp/src/server.js"]
+      "args": ["/path/to/project-graph-mcp/src/network/server.js"]
     }
   }
 }
@@ -65,7 +65,7 @@ Configuration examples for popular MCP clients (2026).
 name: project-graph
 command: node
 args:
-  - /path/to/project-graph-mcp/src/server.js
+  - /path/to/project-graph-mcp/src/network/server.js
 ```
 
 Or JSON format in `~/.continue/mcpServers/project-graph.json`:
@@ -73,7 +73,7 @@ Or JSON format in `~/.continue/mcpServers/project-graph.json`:
 {
   "name": "project-graph",
   "command": "node",
-  "args": ["/path/to/project-graph-mcp/src/server.js"]
+  "args": ["/path/to/project-graph-mcp/src/network/server.js"]
 }
 ```
 
@@ -85,7 +85,7 @@ Or JSON format in `~/.continue/mcpServers/project-graph.json`:
     "servers": {
       "project-graph": {
         "command": "node",
-        "args": ["/path/to/project-graph-mcp/src/server.js"]
+        "args": ["/path/to/project-graph-mcp/src/network/server.js"]
       }
     }
   }
@@ -104,7 +104,7 @@ Or JSON format in `~/.continue/mcpServers/project-graph.json`:
   "mcpServers": {
     "project-graph": {
       "command": "node",
-      "args": ["/path/to/project-graph-mcp/src/server.js"]
+      "args": ["/path/to/project-graph-mcp/src/network/server.js"]
     }
   }
 }
@@ -118,7 +118,7 @@ Or JSON format in `~/.continue/mcpServers/project-graph.json`:
     "servers": {
       "project-graph": {
         "command": "node",
-        "args": ["/path/to/project-graph-mcp/src/server.js"]
+        "args": ["/path/to/project-graph-mcp/src/network/server.js"]
       }
     }
   }
@@ -132,7 +132,7 @@ Or JSON format in `~/.continue/mcpServers/project-graph.json`:
   "codegpt.mcp.servers": {
     "project-graph": {
       "command": "node",
-      "args": ["/path/to/project-graph-mcp/src/server.js"]
+      "args": ["/path/to/project-graph-mcp/src/network/server.js"]
     }
   }
 }
@@ -146,7 +146,7 @@ Or JSON format in `~/.continue/mcpServers/project-graph.json`:
 Add via app settings → MCP Servers → Custom:
 - **Name**: project-graph
 - **Command**: node
-- **Args**: /path/to/project-graph-mcp/src/server.js
+- **Args**: /path/to/project-graph-mcp/src/network/server.js
 
 ---
 
@@ -158,7 +158,7 @@ import { mcpClient } from '@genkit-ai/mcp';
 
 const projectGraph = mcpClient({
   command: 'node',
-  args: ['/path/to/project-graph-mcp/src/server.js'],
+  args: ['/path/to/project-graph-mcp/src/network/server.js'],
 });
 ```
 
@@ -169,7 +169,7 @@ mcp_servers:
   project-graph:
     command: node
     args:
-      - /path/to/project-graph-mcp/src/server.js
+      - /path/to/project-graph-mcp/src/network/server.js
 ```
 
 ---
@@ -184,5 +184,5 @@ The server uses **stdio transport** — JSON-RPC 2.0 over stdin/stdout.
 
 ### Manual Test
 ```bash
-echo '{"jsonrpc":"2.0","method":"tools/list","id":1}' | node src/server.js
+echo '{"jsonrpc":"2.0","method":"tools/list","id":1}' | node src/network/server.js
 ```

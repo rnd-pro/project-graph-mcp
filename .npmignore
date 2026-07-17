@@ -39,6 +39,11 @@ tests/
 # ── Internal dev scripts ──
 scripts/
 
+# ── Build/Pages inputs & output ──
+site/
+_site/
+project.cfg.js
+
 # ── Dev docs (internal) ──
 dev-docs/
 
