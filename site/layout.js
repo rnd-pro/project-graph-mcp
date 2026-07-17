@@ -224,6 +224,11 @@ export function renderPage({ title, description, content, activeNav = '', route 
       margin-bottom: 1rem;
     }
 
+    img {
+      max-width: 100%;
+      height: auto;
+    }
+
     a {
       color: var(--primary);
       text-decoration: none;
@@ -371,9 +376,6 @@ export function renderPage({ title, description, content, activeNav = '', route 
 
   <script>
     ${themeToggleScript}
-    document.addEventListener('DOMContentLoaded', () => {
-      document.body.classList.add('motion-ready');
-    });
   </script>
 </body>
 </html>`;
