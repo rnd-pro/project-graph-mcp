@@ -33,3 +33,6 @@ tests/perf-dom-*
 tests/screenshot-*
 tests/synthetic-*
 tests/validate-canvas.*
+
+# ── Build Output ──
+_site/

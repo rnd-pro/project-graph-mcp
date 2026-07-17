@@ -9,8 +9,8 @@
 
 ## Two-Tier Context Model
 Project Graph MCP operates on a dual-layer context model designed for token efficiency and high context awareness:
-- **Skeleton (Overview)**: Provides a high-level map of the whole project (2-5K tokens). It includes file paths, exported symbols, and structural relationships without the implementation details.
-- **Focus Zone (Detailed)**: When drilling into specific areas, agents receive the full context for those files (1-3K tokens per file), including implementation and associated `.ctx` documentation.
+- **Skeleton (Overview)**: Provides a compact high-level map of the whole project. It includes file paths, exported symbols, and structural relationships without implementation details.
+- **Focus Zone (Detailed)**: When drilling into specific areas, agents receive the implementation and associated `.ctx` documentation for the selected files.
 
 The key insight: agents read the whole project cheaply via the skeleton, then drill into specific files with full context when needed.
 
@@ -162,10 +162,10 @@ Use the `testing` tool to manage and track test states and annotations.
 testing({ action: "pending", path: "tests/" });
 
 // Mark specific tests as passing
-testing({ action: "pass", testIds: ["test-123"] });
+testing({ action: "pass", testId: "test-123" });
 
 // Mark specific tests as failing
-testing({ action: "fail", testIds: ["test-456"] });
+testing({ action: "fail", testId: "test-456" });
 
 // Get a summary of current test statuses
 testing({ action: "summary", path: "tests/" });

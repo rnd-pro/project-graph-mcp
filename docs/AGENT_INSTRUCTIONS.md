@@ -7,7 +7,7 @@
   - `MyComponent.tpl.js`: HTML template (export template)
   - `MyComponent.css.js`: CSS styles (export rootStyles/shadowStyles)
 - **State Management**: Use `this.init$` for local state and `this.sub()` for reactivity.
-- **Directives**: Use `itemize` for lists, `js-d-kit` for static generation.
+- **Directives**: Use `itemize` for lists, `jsda-kit` for static generation.
 
 ## 2. General Coding Rules
 - **ESM Only**: Use `import` / `export`. No `require`.
@@ -19,14 +19,14 @@
 
 ### Three Modes of `get_ai_context`
 
-| Mode | Call | Returns | Tokens |
-|------|------|---------|--------|
-| **Code only** | `includeFiles: ["*"]` | All compressed source files | ~40-50k |
-| **Code + context** | `includeFiles: ["*"], includeSkeleton: true, includeDocs: true` | Source + skeleton + docs | ~50-55k |
-| **Overview** | _(default, no includeFiles)_ | Skeleton + docs only | ~2-3k |
+| Mode | Call | Returns |
+|------|------|---------|
+| **Code only** | `includeFiles: ["*"]` | All compressed source files |
+| **Code + context** | `includeFiles: ["*"], includeSkeleton: true, includeDocs: true` | Source + skeleton + docs |
+| **Overview** | _(default, no includeFiles)_ | Skeleton + docs only |
 
 ### Quick Start: Full Codebase Context
-For small/medium projects (under 100k tokens), load ALL code at once:
+For projects that fit within the active model context, load all code at once:
 ```
 get_ai_context({ path: ".", includeFiles: ["*"] })
 ```
@@ -38,7 +38,7 @@ get_ai_context({ path: ".", includeFiles: ["*"], includeSkeleton: true, includeD
 ```
 
 ### Step-by-Step: Large Projects
-1. **Overview**: `get_ai_context({ path: "." })` → skeleton + docs (~2-3k tokens)
+1. **Overview**: `get_ai_context({ path: "." })` → skeleton + docs
 2. **Navigate**: `expand("ClassName")` → read specific class code
 3. **Dependencies**: `deps("symbol")` / `usages("symbol")` → trace connections
 4. **Focus Zone**: `get_focus_zone({ useGitDiff: true })` → recently changed files
@@ -88,4 +88,3 @@ Use `set_custom_rule` to add framework-specific rules:
 - `error`: Critical issues that must be fixed
 - `warning`: Important but not blocking
 - `info`: Suggestions and best practices
-

@@ -4,19 +4,21 @@
 
 # project-graph-mcp
 
-**Maximize your AI agent's context window.** An MCP server that lets agents read and edit your codebase in **compact mode** — minified source with all variable names preserved. Code tokens drop **↓40%**, and `.ctx` documentation is injected only in the focus zone. Fewer tokens per file → more files fit in context → **deeper understanding of your codebase**.
+[Website and documentation](https://rnd-pro.github.io/project-graph-mcp/)
+
+**Maximize your AI agent's context window.** An MCP server that lets agents read and edit your codebase in **compact mode** — minified source with all variable names preserved. `.ctx` documentation is injected only in the focus zone, so agents can start with structure and request implementation detail when needed.
 
 ![Expanded view — formatted code with JSDoc, 28+ lines per function](https://raw.githubusercontent.com/rnd-pro/project-graph-mcp/main/docs/img/explorer-expanded.jpg)
 
-![Compact mode — same file, 14 lines total, ↓40% tokens. Agents read and edit this directly.](https://raw.githubusercontent.com/rnd-pro/project-graph-mcp/main/docs/img/explorer-compact.jpg)
+![Compact mode — the same example shown in 14 lines. Agents read and edit this directly.](https://raw.githubusercontent.com/rnd-pro/project-graph-mcp/main/docs/img/explorer-compact.jpg)
 
 > [!TIP]
-> **18 MCP tools, zero config.** Add one line to your MCP config and the server downloads itself on the next IDE restart.
+> **19 MCP tools, zero config.** Add one line to your MCP config and the server downloads itself on the next IDE restart.
 
 ## Features
 
-- **Project Skeleton** — AST-based graph with 10-50x compression, minified JSON representation of your entire codebase
-- **Compact Code Mode** — project-wide `compact`/`beautify`, agents read and edit minified source directly (↓40% tokens both ways)
+- **Project Skeleton** — compact AST-based JSON graph of files, symbols, and relationships
+- **Compact Code Mode** — project-wide `compact`/`beautify`; agents read and edit minified source while names remain available for restoration
 - **AI Context Layer** — one call loads skeleton + docs + compressed files; progressive loading (Overview → Focus)
 - **Code Quality Analysis** — dead code, complexity, duplicates, large files, legacy patterns, JSDoc consistency, Health Score (0-100)
 - **Multi-Language Parsers** — JavaScript (AST/Acorn), TypeScript, Python, Go (regex-based)
@@ -122,7 +124,6 @@ npx -y project-graph-mcp config
 - [GUIDE.md](GUIDE.md) — Comprehensive usage guide with all tools
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Source code structure
 - [AGENT_ROLE.md](docs/examples/AGENT_ROLE.md) — Full system prompt for agents
-- [ROADMAP.md](docs/ROADMAP.md) — Feature roadmap and backlog
 
 ## Related Projects
 - [mcp-agent-portal](https://github.com/rnd-pro/mcp-agent-portal) — Unified MCP aggregator + web dashboard + AI agent runtime
