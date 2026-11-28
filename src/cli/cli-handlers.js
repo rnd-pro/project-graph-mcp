@@ -54,6 +54,11 @@ function R(r) {
   return q(e);
 }
 
+function T(r) {
+  const e = r.indexOf("--root"), s = e >= 0 ? r[e + 1] : r[1] && !r[1].startsWith("--") ? r[1] : void 0;
+  return s ? q(s) : void 0;
+}
+
 export const CLI_HANDLERS = {
   config: {
     rawOutput: !0,
@@ -96,17 +101,17 @@ export const CLI_HANDLERS = {
   expand: {
     requiresArg: !0,
     argError: "Symbol required: expand <symbol>",
-    handler: async r => e(r[0])
+    handler: async r => e(r[0], T(r))
   },
   deps: {
     requiresArg: !0,
     argError: "Symbol required: deps <symbol>",
-    handler: async r => s(r[0])
+    handler: async r => s(r[0], T(r))
   },
   usages: {
     requiresArg: !0,
     argError: "Symbol required: usages <symbol>",
-    handler: async r => a(r[0])
+    handler: async r => a(r[0], T(r))
   },
   pending: {
     handler: async r => t(R(r))

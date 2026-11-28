@@ -2,20 +2,28 @@ import { parseProject as e, parseFile as t, findJSFiles as n, findAllProjectFile
 
 import { buildGraph as s, createSkeleton as o } from "../core/graph-builder.js";
 
-import { readFileSync as c, statSync as i, writeFileSync as a, existsSync as l, unlinkSync as f } from "fs";
+import { readFileSync as c, statSync as i, writeFileSync as a, existsSync as l, unlinkSync as f, mkdirSync as b } from "fs";
 
 import { execSync as u } from "child_process";
 
-import { join as p } from "path";
+import { createHash as w } from "crypto";
+
+import { tmpdir as x } from "os";
+
+import { join as p, resolve as k, dirname as j } from "path";
 
 let h = null, d = null, m = new Map;
+
+function q(e) {
+  return p(process.env.PROJECT_GRAPH_CACHE_DIR || p(x(), "project-graph-mcp-cache"), w("sha256").update(k(e)).digest("hex").slice(0, 16) + ".json");
+}
 
 export async function getGraph(t) {
   if (h && d === t) {
     if (!g(t)) return h;
   } else if (!h && function(e) {
     try {
-      const t = p(e, ".project-graph-cache.json");
+      const t = q(e);
       if (!l(t)) return !1;
       const n = c(t, "utf-8"), r = JSON.parse(n);
       if (1 !== r.version || r.path !== e) return !1;
@@ -29,12 +37,13 @@ export async function getGraph(t) {
   const n = await e(t);
   return h = s(n), d = t, y(t), function(e, t) {
     try {
-      const n = p(e, ".project-graph-cache.json"), r = {
+      const n = q(e), r = {
         version: 1,
         path: e,
         mtimes: Object.fromEntries(m),
         graph: t
       };
+      b(j(n), { recursive: true });
       a(n, JSON.stringify(r), "utf-8");
     } catch (e) {}
   }(t, h), h;
@@ -74,7 +83,7 @@ export async function getSkeleton(e) {
 }
 
 export async function getFocusZone(e = {}) {
-  const n = e.path || "src/components", r = await getGraph(n);
+  const n = e.path || ".", r = await getGraph(n);
   let s = e.recentFiles || [];
   if (e.useGitDiff) try {
     s = u("git diff --name-only HEAD~5", {
@@ -102,8 +111,8 @@ export async function getFocusZone(e = {}) {
   };
 }
 
-export async function expand(t) {
-  const n = d || "src/components", r = await getGraph(n), [s, o] = t.split("."), i = r.reverseLegend[s];
+export async function expand(t, v) {
+  const n = v || d || ".", r = await getGraph(n), [s, o] = t.split("."), i = r.reverseLegend[s];
   if (!i) return {
     error: `Unknown symbol: ${t}. Run get_skeleton on your project first, then use symbols from the L (Legend) field.`
   };
@@ -152,8 +161,8 @@ export async function expand(t) {
   };
 }
 
-export async function deps(e) {
-  const t = d || "src/components", n = await getGraph(t), r = n.nodes[e];
+export async function deps(e, v) {
+  const t = v || d || ".", n = await getGraph(t), r = n.nodes[e];
   if (!r) return {
     error: `Unknown symbol: ${e}. Run get_skeleton on your project first, then use symbols from the L (Legend) field.`
   };
@@ -169,8 +178,8 @@ export async function deps(e) {
   };
 }
 
-export async function usages(t) {
-  const n = d || "src/components", r = await getGraph(n), s = await e(n), o = r.reverseLegend[t] || t, c = [];
+export async function usages(t, v) {
+  const n = v || d || ".", r = await getGraph(n), s = await e(n), o = r.reverseLegend[t] || t, c = [];
   for (const e of s.classes) (e.calls?.includes(o) || e.calls?.some(e => e.includes(o))) && c.push({
     file: e.file,
     line: e.line,
@@ -184,7 +193,7 @@ export async function getCallChain(e = {}) {
   if (!t || !n) return {
     error: 'Both "from" and "to" parameters are required'
   };
-  const s = r || d || "src/components", o = await getGraph(s), c = o.legend[t] || t, i = o.legend[n] || n, a = {};
+  const s = r || d || ".", o = await getGraph(s), c = o.legend[t] || t, i = o.legend[n] || n, a = {};
   for (const [e, t, n] of o.edges) a[e] || (a[e] = []), a[e].push(n);
   const l = [ {
     current: c,
@@ -211,7 +220,7 @@ export async function getCallChain(e = {}) {
 
 export function invalidateCache() {
   if (d) try {
-    const e = p(d, ".project-graph-cache.json");
+    const e = q(d);
     l(e) && f(e);
   } catch (e) {}
   h = null, d = null, m.clear();
