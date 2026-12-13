@@ -2,7 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## [3.0.0] - not published
+
+Release candidate prepared from 311a2ee. Version and notes cover the changes since 2.4.3.
+
+### Breaking
+- The MCP stdio entry (`src/network/server.js`) serves MCP directly; the singleton network backend with its HTTP API and the web explorer were removed. The explorer lives in `mcp-agent-portal`; `serve` prints a redirect. A host that starts this server owns its process: the server exits when its stdin closes and leaves no backend or name registration behind.
+
+### Added
+- `graph_metadata` tool: read and validate the project-local graph metadata sidecar (`get`, `validate`).
+- Parser focus metadata in the graph.
+- Documentation site.
 
 ### Fixed
 - `usages` reports every call and reference with the line of the use: calls from functions, methods and module level, member and method calls (`obj.method()`), callbacks and default values, in tests and `.mjs`/`.cjs` files. Legend symbols and full names are both accepted.
@@ -11,6 +21,8 @@ All notable changes to this project will be documented in this file.
 - `deadcode` counts imports from tests, `.mjs`/`.cjs` files, namespace imports, re-exports and dynamic imports of a literal path.
 
 ### Changed
+- The graph cache is kept outside the scanned repository; the default root is `.`; the CLI accepts a path or `--root` for `expand`, `deps` and `usages`.
+- Symbiote package contracts and dependency alignment; `.ctx` files sit next to their sources.
 - Public Agent Portal integration docs now describe `mcp-agent-portal` as the unified orchestration gateway and `agent-pool-mcp` as Agent Portal's internal execution runtime.
 - MCP hints that previously recommended raw `delegate_task` now direct users to route delegated work through Agent Portal orchestration.
 
