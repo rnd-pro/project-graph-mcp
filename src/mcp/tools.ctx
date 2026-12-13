@@ -3,9 +3,9 @@
 export getGraph(path:string)→g,p,l,c,JSON.parse,m.clear|get or build project graph|uses smart mtime-based caching
 export getSkeleton(path:string)→getGraph,r,o|get compact project skeleton
 export getFocusZone(path:string,options:Object=)→getGraph,u,e.endsWith,c,t,Object.keys|get enriched focus zone|auto-detects from git diff or recent files
-export expand(symbol:string)→getGraph,t.split,e,classes.find,functions.find,e.slice|expand minified symbol to full details|extracts method code if specified
-export deps(symbol:string)→getGraph,edges.filter|get dependency tree for a symbol|shows imports, usedBy, calls
-export usages(symbol:string)→getGraph,e,calls.includes,e.includes,calls.some,c.push|find all usages of a symbol across project
+export expand(symbol:string,path:string=)→getGraph,t.split,e,classes.find,functions.find,e.slice|expand legend symbol or full name to full details|path=skeleton root, default last skeleton path|extracts method code if specified
+export deps(symbol:string,path:string=)→getGraph,edges.filter|get dependency tree for a legend symbol or full name|shows fullName, imports, usedBy, calls
+export usages(symbol:string,path:string=)→getGraph,findUsageSites,e|find calls and references of a symbol under path|tests and .mjs included, line of the use
 export getCallChain(options:Object=)→getGraph,e.push,f.add,l.shift,e.split,t.map|Object>→getGraph,caller.push,visitedNodes.add,queue.shift,current.split,sym.split|Object>→getGraph,caller.push,visitedNodes.add,queue.shift,current.split,sym.split|Object>→getGraph,caller.push,visitedNodes.add,queue.shift,current.split,sym.split|find shortest call path between two symbols|uses BFS
 export invalidateCache()→p,l,f,m.clear|delete cache file and clear memory cache
 PATTERNS: smart mtime caching|BFS for call chain|regex for method extraction

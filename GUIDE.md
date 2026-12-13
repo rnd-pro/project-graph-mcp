@@ -21,11 +21,11 @@ Use the `navigate` tool to explore the codebase structure and dependencies.
 // Expand a specific symbol to see its definition
 navigate({ action: "expand", symbol: "MyClass" });
 
-// Find where a specific file or symbol is imported/used
-navigate({ action: "usages", path: "src/parser.js" });
+// Find every call and reference of a symbol under a path (tests and .mjs included)
+navigate({ action: "usages", symbol: "parseFile", path: "." });
 
-// Get dependencies of a specific file
-navigate({ action: "deps", path: "src/core/workspace.js" });
+// Get dependencies of a legend symbol or full name from the skeleton of a path
+navigate({ action: "deps", symbol: "parseFile", path: "src/core" });
 
 // Trace the call chain for a function
 navigate({ action: "call_chain", symbol: "processData" });

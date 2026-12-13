@@ -40,6 +40,18 @@ function compactWeb(e) {
   return s;
 }
 
+// Edges from a class or function to the classes, methods and functions it calls.
+function addCallEdges(edges, from, calls, legend) {
+  for (const call of calls || []) {
+    if (call.includes(".")) {
+      const [owner, member] = call.split(".");
+      legend[owner] && edges.push([ from, "→", `${legend[owner]}.${legend[member] || member}` ]);
+    } else if (legend[call]) {
+      edges.push([ from, "→", legend[call] ]);
+    }
+  }
+}
+
 export function buildGraph(e) {
   const s = e.classes || [], t = e.functions || [], o = [ ...s.map(e => e.name), ...t.map(e => e.name), ...s.flatMap(e => e.methods || []) ], n = minifyLegend([ ...new Set(o) ]), c = Object.fromEntries(Object.entries(n).map(([e, s]) => [ s, e ])), _webByClass = new Map((e.web || []).map(e => [ `${e.file}:${e.className}`, e ])), _fileImports = e.fileImports || {}, f = {
     v: 1,
@@ -74,16 +86,7 @@ export function buildGraph(e) {
       const e = compactWeb(_web);
       f.nodes[s].w = e, f.web[s] = e;
     }
-    for (const t of e.calls || []) if (t.includes(".")) {
-      const [e, o] = t.split(".");
-      if (n[e]) {
-        const t = [ s, "→", `${n[e]}.${n[o] || o}` ];
-        f.edges.push(t);
-      }
-    } else if (n[t]) {
-      const e = [ s, "→", n[t] ];
-      f.edges.push(e);
-    }
+    addCallEdges(f.edges, s, e.calls, n);
   }
   for (const e of t) {
     const s = n[e.name];
@@ -93,6 +96,7 @@ export function buildGraph(e) {
       f: e.file || void 0,
       l: e.line || void 0
     };
+    addCallEdges(f.edges, s, (e.calls || []).filter(t => t !== e.name), n);
     for (const t of e.dbReads || []) f.edges.push([ s, "R→", t ]);
     for (const t of e.dbWrites || []) f.edges.push([ s, "W→", t ]);
   }

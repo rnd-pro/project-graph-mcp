@@ -197,7 +197,7 @@ export const TOOLS = [ e.get_skeleton, e.get_focus_zone, e.get_ai_context, e.inv
       },
       symbol: {
         type: "string",
-        description: "Symbol name (for expand, deps, usages)"
+        description: "Legend symbol or full name (for expand, deps, usages)"
       },
       from: {
         type: "string",
@@ -209,7 +209,7 @@ export const TOOLS = [ e.get_skeleton, e.get_focus_zone, e.get_ai_context, e.inv
       },
       path: {
         type: "string",
-        description: "Path to scan (for call_chain, sub_projects)"
+        description: "Path to scan: the skeleton path whose legend symbols expand/deps resolve, the search scope of usages, the root for call_chain and sub_projects. Default: the last skeleton path, else the workspace root."
       }
     },
     required: [ "action" ]

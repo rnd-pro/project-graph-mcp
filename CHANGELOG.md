@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Fixed
+- `usages` reports every call and reference with the line of the use: calls from functions, methods and module level, member and method calls (`obj.method()`), callbacks and default values, in tests and `.mjs`/`.cjs` files. Legend symbols and full names are both accepted.
+- `expand` and `deps` accept full names; in a new CLI process without a path they resolve legend symbols against the last `skeleton` path of the workspace instead of the project root. `deps` returns `fullName`, lists calls between functions and matches callers by exact symbol.
+- `navigate` passes `path` to `expand`, `deps` and `usages`.
+- `deadcode` counts imports from tests, `.mjs`/`.cjs` files, namespace imports, re-exports and dynamic imports of a literal path.
+
 ### Changed
 - Public Agent Portal integration docs now describe `mcp-agent-portal` as the unified orchestration gateway and `agent-pool-mcp` as Agent Portal's internal execution runtime.
 - MCP hints that previously recommended raw `delegate_task` now direct users to route delegated work through Agent Portal orchestration.

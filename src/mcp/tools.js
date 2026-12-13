@@ -12,10 +12,50 @@ import { tmpdir as x } from "os";
 
 import { join as p, resolve as k, dirname as j } from "path";
 
+import { getWorkspaceRoot } from "../core/workspace.js";
+
+import { findUsageSites } from "../core/usage-sites.js";
+
 let h = null, d = null, m = new Map;
 
+const JS_FILE = /\.[cm]?js$/;
+
+function cacheFile(e, suffix) {
+  return p(process.env.PROJECT_GRAPH_CACHE_DIR || p(x(), "project-graph-mcp-cache"), w("sha256").update(k(e)).digest("hex").slice(0, 16) + suffix);
+}
+
 function q(e) {
-  return p(process.env.PROJECT_GRAPH_CACHE_DIR || p(x(), "project-graph-mcp-cache"), w("sha256").update(k(e)).digest("hex").slice(0, 16) + ".json");
+  return cacheFile(e, ".json");
+}
+
+// Legend symbols belong to the graph of one skeleton path. The last skeleton path of the
+// workspace is kept next to the graph cache, so a later CLI process resolves its symbols.
+function rememberSkeletonRoot(path) {
+  try {
+    const file = cacheFile(getWorkspaceRoot(), ".skeleton-root.json");
+    b(j(file), { recursive: true });
+    a(file, JSON.stringify({
+      workspace: k(getWorkspaceRoot()),
+      path: k(path)
+    }), "utf-8");
+  } catch {}
+}
+
+function rememberedSkeletonRoot() {
+  try {
+    const saved = JSON.parse(c(cacheFile(getWorkspaceRoot(), ".skeleton-root.json"), "utf-8"));
+    return saved.workspace === k(getWorkspaceRoot()) && l(saved.path) ? saved.path : null;
+  } catch {
+    return null;
+  }
+}
+
+function legendRoot(path) {
+  return path || d || rememberedSkeletonRoot() || ".";
+}
+
+function legendName(graph, symbol) {
+  return Object.hasOwn(graph.reverseLegend, symbol) ? graph.reverseLegend[symbol] : Object.hasOwn(graph.legend, symbol) ? symbol : void 0;
 }
 
 export async function getGraph(t) {
@@ -79,7 +119,7 @@ function y(e) {
 
 export async function getSkeleton(e) {
   const t = await getGraph(e), n = r(e);
-  return o(t, n);
+  return rememberSkeletonRoot(e), o(t, n);
 }
 
 export async function getFocusZone(e = {}) {
@@ -112,7 +152,7 @@ export async function getFocusZone(e = {}) {
 }
 
 export async function expand(t, v) {
-  const n = v || d || ".", r = await getGraph(n), [s, o] = t.split("."), i = r.reverseLegend[s];
+  const n = legendRoot(v), r = await getGraph(n), [s, o] = t.split("."), i = legendName(r, s);
   if (!i) return {
     error: `Unknown symbol: ${t}. Run get_skeleton on your project first, then use symbols from the L (Legend) field.`
   };
@@ -161,14 +201,15 @@ export async function expand(t, v) {
   };
 }
 
-export async function deps(e, v) {
-  const t = v || d || ".", n = await getGraph(t), r = n.nodes[e];
+export async function deps(symbol, v) {
+  const t = legendRoot(v), n = await getGraph(t), e = Object.hasOwn(n.nodes, symbol) ? symbol : Object.hasOwn(n.legend, symbol) ? n.legend[symbol] : void 0, r = e && n.nodes[e];
   if (!r) return {
-    error: `Unknown symbol: ${e}. Run get_skeleton on your project first, then use symbols from the L (Legend) field.`
+    error: `Unknown symbol: ${symbol}. Run get_skeleton on your project first, then use symbols from the L (Legend) field.`
   };
-  const s = n.edges.filter(t => "F→" !== t[1] && t[2].startsWith(e)).map(e => e[0]), o = n.edges.filter(t => t[0] === e && "→" === t[1]).map(e => e[2]), c = n.edges.filter(t => t[0] === e && "F→" === t[1]).map(e => e[2]), i = n.edges.filter(t => t[0] === e && "E→" === t[1]).map(e => e[2]);
+  const s = n.edges.filter(t => "F→" !== t[1] && (t[2] === e || t[2].startsWith(`${e}.`))).map(e => e[0]), o = n.edges.filter(t => t[0] === e && "→" === t[1]).map(e => e[2]), c = n.edges.filter(t => t[0] === e && "F→" === t[1]).map(e => e[2]), i = n.edges.filter(t => t[0] === e && "E→" === t[1]).map(e => e[2]);
   return {
     symbol: e,
+    fullName: n.reverseLegend[e] || e,
     imports: r.i || [],
     usedBy: [ ...new Set(s) ],
     calls: [ ...new Set(o) ],
@@ -178,14 +219,34 @@ export async function deps(e, v) {
   };
 }
 
-export async function usages(t, v) {
-  const n = v || d || ".", r = await getGraph(n), s = await e(n), o = r.reverseLegend[t] || t, c = [];
-  for (const e of s.classes) (e.calls?.includes(o) || e.calls?.some(e => e.includes(o))) && c.push({
-    file: e.file,
-    line: e.line,
-    context: `${e.name} calls ${o}`
-  });
-  return c;
+// A legend symbol resolves against the last skeleton graph, then against the graph of the
+// search scope, built without replacing the cached graph; a full name is used as is.
+async function usageName(symbol, scope) {
+  const skeletonRoot = d || rememberedSkeletonRoot() || scope, roots = skeletonRoot === scope ? [ skeletonRoot ] : [ skeletonRoot, scope ];
+  for (const root of roots) {
+    const graph = root === skeletonRoot ? await getGraph(root) : s(await e(root));
+    if (Object.hasOwn(graph.legend, symbol)) return symbol;
+    if (Object.hasOwn(graph.reverseLegend, symbol)) return graph.reverseLegend[symbol];
+  }
+  return symbol;
+}
+
+// JavaScript call sites come from the AST of every .js/.mjs/.cjs file in the scope, tests
+// included; other languages keep their parser's class and function calls.
+export async function usages(symbol, path) {
+  const scope = path || d || ".", name = await usageName(symbol, scope), found = findUsageSites(scope, name);
+  if (!JS_FILE.test(scope) && n(scope).some(file => !JS_FILE.test(file))) {
+    const parsed = await e(scope);
+    for (const item of [ ...parsed.classes, ...parsed.functions ]) {
+      if (JS_FILE.test(item.file) || !item.calls?.some(call => call === name || call.endsWith(`.${name}`))) continue;
+      found.push({
+        file: item.file,
+        line: item.line,
+        context: `${item.name} calls ${name}`
+      });
+    }
+  }
+  return found;
 }
 
 export async function getCallChain(e = {}) {

@@ -110,8 +110,8 @@ export const CLI_HANDLERS = {
   },
   usages: {
     requiresArg: !0,
-    argError: "Symbol required: usages <symbol>",
-    handler: async r => a(r[0], T(r))
+    argError: "Name required: usages <name> [path]",
+    handler: async r => a(r[0], T(r) || q("."))
   },
   pending: {
     handler: async r => t(R(r))

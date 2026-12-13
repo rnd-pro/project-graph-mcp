@@ -8,6 +8,8 @@ import * as l from "../../vendor/walk.mjs";
 
 import { shouldExcludeDir as d, shouldExcludeFile as f, parseGitignore as p } from "../core/filters.js";
 
+import { findConsumerFiles, parseJS } from "../core/consumer-files.js";
+
 function m(e, s = e) {
   e === s && p(s);
   const i = [];
@@ -29,16 +31,52 @@ function u(e) {
   return i(e);
 }
 
+// Imports beyond named and default specifiers: namespace imports, re-exports and dynamic
+// imports of a literal path. The name "*" marks a module whose exports are all consumed.
+function extraImports(ast) {
+  const found = [], dynamic = [], destructured = new Set;
+  l.simple(ast, {
+    ImportDeclaration(node) {
+      for (const spec of node.specifiers) "ImportNamespaceSpecifier" === spec.type && found.push({
+        name: "*",
+        source: node.source.value
+      });
+    },
+    ExportNamedDeclaration(node) {
+      if (node.source) for (const spec of node.specifiers) found.push({
+        name: spec.local.name ?? spec.local.value,
+        source: node.source.value
+      });
+    },
+    ExportAllDeclaration(node) {
+      found.push({
+        name: "*",
+        source: node.source.value
+      });
+    },
+    ImportExpression(node) {
+      "Literal" === node.source.type && "string" == typeof node.source.value && dynamic.push(node);
+    },
+    VariableDeclarator(node) {
+      const init = "AwaitExpression" === node.init?.type ? node.init.argument : node.init;
+      if ("ImportExpression" !== init?.type || "ObjectPattern" !== node.id.type || "Literal" !== init.source.type) return;
+      destructured.add(init);
+      for (const prop of node.id.properties) found.push({
+        name: "Property" === prop.type && !prop.computed ? prop.key.name ?? prop.key.value : "*",
+        source: init.source.value
+      });
+    }
+  });
+  for (const node of dynamic) destructured.has(node) || found.push({
+    name: "*",
+    source: node.source.value
+  });
+  return found;
+}
+
 function h(e) {
-  const t = new Set, n = new Set, s = new Set, o = [], a = [];
-  let i;
-  try {
-    i = c(e, {
-      ecmaVersion: "latest",
-      sourceType: "module",
-      locations: !0
-    });
-  } catch (e) {
+  const t = new Set, n = new Set, s = new Set, o = [], a = [], i = parseJS(e);
+  if (!i) {
     return {
       definitions: t,
       calls: n,
@@ -47,7 +85,7 @@ function h(e) {
       namedExports: a
     };
   }
-  return l.simple(i, {
+  return o.push(...extraImports(i)), l.simple(i, {
     FunctionDeclaration(e) {
       e.id && t.add(e.id.name);
     },
@@ -176,7 +214,7 @@ function y(e) {
 }
 
 export async function getDeadCode(t) {
-  const n = i(t), s = m(t), o = [], d = new Set, f = new Set, p = [], x = new Map, g = m(u(t));
+  const n = i(t), s = m(t), o = [], d = new Set, f = new Set, p = [], x = new Map, g = findConsumerFiles(u(t));
   for (const t of g) {
     let s;
     try {
@@ -186,10 +224,10 @@ export async function getDeadCode(t) {
     }
     const o = a(n, t), {imports: c} = h(s);
     for (const e of c) {
-      if (!e.source.startsWith(".")) continue;
+      if ("string" != typeof e.source || !e.source.startsWith(".")) continue;
       const s = r(t);
       let c = i(s, e.source);
-      c.endsWith(".js") || (c += ".js");
+      /\.[cm]?js$/.test(c) || (c += ".js");
       const l = a(n, c), d = `${e.name}@${l}`;
       x.has(d) || x.set(d, new Set), x.get(d).add(o);
     }
@@ -247,8 +285,8 @@ export async function getDeadCode(t) {
   }
   for (const {file: e, calls: t, namedExports: n} of p) if (!e.includes(".test.") && !e.includes("/tests/")) for (const s of n) {
     if (t.has(s.name)) continue;
-    const n = `${s.name}@${e}`, a = x.get(n);
-    a && 0 !== a.size || o.push({
+    const n = `${s.name}@${e}`, a = x.get(n), all = x.get(`*@${e}`);
+    a && 0 !== a.size || all && 0 !== all.size || o.push({
       name: s.name,
       type: "export",
       file: e,

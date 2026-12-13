@@ -73,6 +73,7 @@ npm install
 npx project-graph-mcp skeleton src/       # Project skeleton
 npx project-graph-mcp expand SN           # Expand minified symbol
 npx project-graph-mcp deps SNG            # Get dependencies
+npx project-graph-mcp usages helper .     # Calls and references, tests and .mjs included
 npx project-graph-mcp deadcode src/       # Find unused code
 npx project-graph-mcp complexity src/     # Cyclomatic complexity
 npx project-graph-mcp analyze src/        # Full health analysis
@@ -83,6 +84,8 @@ npx project-graph-mcp compact src/ --dry-run  # Compact all files
 npx project-graph-mcp mode .              # Show current editing mode
 npx project-graph-mcp help                # All commands
 ```
+
+Legend symbols belong to one skeleton: `expand` and `deps` resolve them against the path given as their second argument (or `--root <dir>`), else against the last `skeleton` path of the workspace, so separate CLI processes work. Both also accept full names. The graph cache is kept in `PROJECT_GRAPH_CACHE_DIR` (default: a folder in the system temp directory), never in the scanned project.
 
 ### Web Dashboard
 

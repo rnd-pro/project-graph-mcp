@@ -82,9 +82,9 @@ const me = {
     ...e,
     path: A(e.path)
   }),
-  expand: e => c(e.symbol),
-  deps: e => d(e.symbol),
-  usages: e => l(e.symbol),
+  expand: e => c(e.symbol, e.path ? A(e.path) : void 0),
+  deps: e => d(e.symbol, e.path ? A(e.path) : void 0),
+  usages: e => l(e.symbol, e.path ? A(e.path) : void 0),
   get_call_chain: e => u({
     from: e.from,
     to: e.to,
