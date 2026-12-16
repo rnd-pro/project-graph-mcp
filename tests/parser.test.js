@@ -95,6 +95,20 @@ e("AST Parser", () => {
         } ]
       });
       o.ok(e.duplicates.parsePosition), o.strictEqual(e.duplicates.parsePosition.length, 2);
+    }), s("should not resolve calls to Object.prototype members as graph names", () => {
+      const e = a({
+        files: [ "describe.js", "render.js" ],
+        functions: [ {
+          name: "renderPanel",
+          exported: !0,
+          calls: []
+        }, {
+          name: "describeItem",
+          exported: !1,
+          calls: [ "toString", "constructor", "a.hasOwnProperty", "renderPanel" ]
+        } ]
+      });
+      o.deepStrictEqual(e.edges, [ [ e.legend.describeItem, "→", e.legend.renderPanel ] ]);
     });
   });
 }), e("Web Component Graph", () => {

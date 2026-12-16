@@ -45,8 +45,8 @@ function addCallEdges(edges, from, calls, legend) {
   for (const call of calls || []) {
     if (call.includes(".")) {
       const [owner, member] = call.split(".");
-      legend[owner] && edges.push([ from, "→", `${legend[owner]}.${legend[member] || member}` ]);
-    } else if (legend[call]) {
+      Object.hasOwn(legend, owner) && edges.push([ from, "→", `${legend[owner]}.${Object.hasOwn(legend, member) ? legend[member] : member}` ]);
+    } else if (Object.hasOwn(legend, call)) {
       edges.push([ from, "→", legend[call] ]);
     }
   }
@@ -76,7 +76,7 @@ export function buildGraph(e) {
     f.nodes[s] = {
       t: "C",
       x: e.extends || void 0,
-      m: (e.methods || []).map(e => n[e] || e),
+      m: (e.methods || []).map(e => Object.hasOwn(n, e) ? n[e] : e),
       $: (e.properties || []).length ? e.properties : void 0,
       i: _imports.length ? _imports : void 0,
       f: e.file || void 0,
