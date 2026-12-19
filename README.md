@@ -87,6 +87,8 @@ npx project-graph-mcp help                # All commands
 
 Legend symbols belong to one skeleton: `expand` and `deps` resolve them against the path given as their second argument (or `--root <dir>`), else against the last `skeleton` path of the workspace, so separate CLI processes work. Both also accept full names. The graph cache is kept in `PROJECT_GRAPH_CACHE_DIR` (default: a folder in the system temp directory), never in the scanned project.
 
+Graph reads check file paths and contents before reusing a cached result, including after a restart. A scan uses the current root’s filters and skips nested symlinks. Component metadata comes only from templates and styles in that filtered tree. Import names declared in the source remain visible even when their targets are excluded.
+
 ### Web Dashboard
 
 > [!NOTE]

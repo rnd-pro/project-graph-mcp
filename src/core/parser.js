@@ -325,7 +325,16 @@ export function discoverSubProjects(a) {
   return l;
 }
 
-export async function parseProject(s, t = {}) {
+/**
+ * Parse the filtered inventory, optionally using the exact inputs captured for cache validation.
+ * @param {string} root
+ * @param {{ recursive?: boolean, sources?: Map<string, Buffer> }} [options]
+ * @returns {Promise<object>}
+ */
+export async function parseProject(root, options = {}) {
+  let sources = options.sources;
+  let inputs = sources ?? new Set(findJSFiles(root, root, true).map(file => i(file)));
+  let read = file => sources ? sources.get(i(file)).toString('utf8') : e(file, 'utf8');
   const n = {
     files: [],
     classes: [],
@@ -335,16 +344,19 @@ export async function parseProject(s, t = {}) {
     tables: [],
     fileImports: {},
     web: []
-  }, a = i(s), c = findJSFiles(s), l = {};
-  for (const s of c) try {
-    const t = e(s, "utf-8"), r = o(a, s), i = await v(t, r);
+  };
+  let a = i(root);
+  let l = {};
+  for (let s of inputs.keys()) try {
+    if (!isSource(s)) continue;
+    let t = read(s), r = o(a, s), i = await v(t, r);
     n.files.push(r), n.classes.push(...i.classes), n.functions.push(...i.functions),
     n.imports.push(...i.imports), n.exports.push(...i.exports), i.tables?.length && n.tables.push(...i.tables);
     if (i.importSources?.length) n.fileImports[r] = i.importSources;
     i.web && (l[r] = i.web);
   } catch (e) {}
-  if (t.recursive) {
-    const e = discoverSubProjects(s);
+  if (options.recursive) {
+    let e = discoverSubProjects(root);
     n.subProjects = [];
     for (const s of e) try {
       const e = await parseProject(s.absolutePath);
@@ -365,18 +377,27 @@ export async function parseProject(s, t = {}) {
       });
     } catch {}
   }
-  return n.web.push(...buildWebComponents(n, l, a)), n.imports = [ ...new Set(n.imports) ], n.exports = [ ...new Set(n.exports) ],
-  n;
+  n.web.push(...buildWebComponents(n, l, a, read, inputs));
+  n.imports = [...new Set(n.imports)];
+  n.exports = [...new Set(n.exports)];
+  return n;
 }
 
-function buildWebComponents(e, s, t) {
+function buildWebComponents(e, s, t, read, inputs) {
   const n = [];
   for (const r of e.classes || []) {
     const o = s[r.file];
     if (!o) continue;
-    const i = e.fileImports?.[r.file] || [], a = i.find(e => e.s?.endsWith(".tpl.js"))?.s || null, c = i.find(e => e.s?.endsWith(".css.js"))?.s || null, l = resolveImportFile(t, r.file, a), p = resolveImportFile(t, r.file, c), u = o.registrations.find(e => e.className === r.name) || (1 === o.registrations.length ? o.registrations[0] : null);
-    if (!l && !p && !u?.tag && "Symbiote" !== r.extends) continue;
-    const f = l ? readTemplateMetadata(t, l, u?.tag) : {}, d = p ? readStyleMetadata(t, p) : {};
+    let imports = e.fileImports?.[r.file] || [];
+    let template = imports.find(item => item.s?.endsWith('.tpl.js'))?.s;
+    let style = imports.find(item => item.s?.endsWith('.css.js'))?.s;
+    let l = resolveImportFile(t, r.file, template, inputs);
+    let p = resolveImportFile(t, r.file, style, inputs);
+    let u = o.registrations.find(item => item.className === r.name)
+      || (o.registrations.length === 1 ? o.registrations[0] : null);
+    if (!l && !p && !u?.tag && r.extends !== 'Symbiote') continue;
+    let f = l ? readTemplateMetadata(t, l, u?.tag, read) : {};
+    let d = p ? readStyleMetadata(t, p, read) : {};
     n.push({
       className: r.name,
       tag: u?.tag || null,
@@ -397,15 +418,16 @@ function buildWebComponents(e, s, t) {
   return n;
 }
 
-function resolveImportFile(e, s, t) {
-  if (!t || !t.startsWith(".")) return null;
-  const a = i(r(e, q(s)), t);
-  return n(a) ? o(e, a).replaceAll("\\", "/") : null;
+// Only read metadata from files selected for this scan. An import does not grant access.
+function resolveImportFile(root, owner, source, inputs) {
+  if (!source?.startsWith('.')) return null;
+  let file = i(root, q(owner), source);
+  return inputs.has(file) ? o(root, file).replaceAll('\\', '/') : null;
 }
 
-function readTemplateMetadata(s, t, n) {
+function readTemplateMetadata(s, t, n, read) {
   try {
-    const o = e(r(s, t), "utf-8"), i = extractBindings(o);
+    let o = read(r(s, t)), i = extractBindings(o);
     return {
       children: U([ ...o.matchAll(/<([a-z][\w.-]*-[\w.-]*)\b/g) ].map(e => e[1]).filter(e => e !== n)),
       refs: U([ ...o.matchAll(/\bref=["']([^"']+)["']/g) ].map(e => e[1])),
@@ -431,9 +453,9 @@ function extractBindings(e) {
   };
 }
 
-function readStyleMetadata(s, t) {
+function readStyleMetadata(s, t, read) {
   try {
-    const n = e(r(s, t), "utf-8");
+    let n = read(r(s, t));
     return {
       tokens: U([ ...n.matchAll(/--[a-zA-Z0-9_-]+/g) ].map(e => e[0]))
     };
@@ -450,34 +472,45 @@ async function v(e, s) {
   return s.endsWith(".sql") ? h(e, s) : s.endsWith(".py") ? d(e, s) : s.endsWith(".go") ? m(e, s) : s.endsWith(".ts") || s.endsWith(".tsx") ? f(e, s) : parseFile(e, s);
 }
 
-function E(e) {
-  return !e.endsWith(".css.js") && !e.endsWith(".tpl.js") && x.some(s => e.endsWith(s));
+function isSource(file) {
+  return !file.endsWith('.css.js') && !file.endsWith('.tpl.js');
 }
 
-export function findJSFiles(e, n = e) {
-  e === n && u(n);
-  const i = [];
-  try {
-    for (const a of s(e)) {
-      const s = r(e, a), c = t(s), u = o(n, e);
-      c.isDirectory() ? l(a, u) || i.push(...findJSFiles(s, n)) : E(a) && (p(a, u) || i.push(s));
+// Keep graph inputs and the file list within the same filtered directory tree.
+// Dirents exclude symlinks and special files without following their targets.
+function scanFiles(dir, root, accept) {
+  if (dir === root) u(root);
+  let files = [];
+  let parent = o(root, dir);
+  for (let entry of s(dir, { withFileTypes: true })) {
+    let name = entry.name;
+    let file = r(dir, name);
+    if (entry.isDirectory()) {
+      if (!l(name, parent)) files.push(...scanFiles(file, root, accept));
+    } else if (entry.isFile() && accept(name) && !p(name, parent)) {
+      files.push(file);
     }
-  } catch (s) {
-    console.warn(`Cannot read directory ${e}:`, s.message);
   }
-  return i;
+  return files;
 }
 
-export function findAllProjectFiles(e, n = e) {
-  e === n && u(n);
-  const a = [], c = i(n);
-  try {
-    for (const i of s(e)) {
-      const s = r(e, i), u = t(s), f = o(c, e);
-      u.isDirectory() ? l(i, f) || a.push(...findAllProjectFiles(s, n)) : p(i, f) || a.push(o(c, s));
-    }
-  } catch (s) {
-    console.warn(`Cannot read directory ${e}:`, s.message);
-  }
-  return a;
+/**
+ * Templates and styles are graph inputs but are never parsed as regular source files.
+ * @param {string} dir
+ * @param {string} [root]
+ * @param {boolean} [includeComponents]
+ * @returns {string[]}
+ */
+export function findJSFiles(dir, root = dir, includeComponents = false) {
+  return scanFiles(dir, root, name =>
+    (includeComponents || isSource(name)) && x.some(ext => name.endsWith(ext)));
+}
+
+/**
+ * @param {string} dir
+ * @param {string} [root]
+ * @returns {string[]}
+ */
+export function findAllProjectFiles(dir, root = dir) {
+  return scanFiles(dir, root, () => true).map(file => o(root, file));
 }

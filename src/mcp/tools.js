@@ -2,7 +2,13 @@ import { parseProject as e, parseFile as t, findJSFiles as n, findAllProjectFile
 
 import { buildGraph as s, createSkeleton as o } from "../core/graph-builder.js";
 
-import { readFileSync as c, statSync as i, writeFileSync as a, existsSync as l, unlinkSync as f, mkdirSync as b } from "fs";
+import {
+  readFileSync as c,
+  writeFileSync as a,
+  existsSync as l,
+  unlinkSync as f,
+  mkdirSync as b,
+} from 'node:fs';
 
 import { execSync as u } from "child_process";
 
@@ -16,7 +22,7 @@ import { getWorkspaceRoot } from "../core/workspace.js";
 
 import { findUsageSites } from "../core/usage-sites.js";
 
-let h = null, d = null, m = new Map;
+let activeGraph = null;
 
 const JS_FILE = /\.[cm]?js$/;
 
@@ -24,8 +30,8 @@ function cacheFile(e, suffix) {
   return p(process.env.PROJECT_GRAPH_CACHE_DIR || p(x(), "project-graph-mcp-cache"), w("sha256").update(k(e)).digest("hex").slice(0, 16) + suffix);
 }
 
-function q(e) {
-  return cacheFile(e, ".json");
+function graphCacheFile(root) {
+  return cacheFile(root, '.json');
 }
 
 // Legend symbols belong to the graph of one skeleton path. The last skeleton path of the
@@ -51,75 +57,80 @@ function rememberedSkeletonRoot() {
 }
 
 function legendRoot(path) {
-  return path || d || rememberedSkeletonRoot() || ".";
+  return path || activeGraph?.path || rememberedSkeletonRoot() || '.';
 }
 
 function legendName(graph, symbol) {
   return Object.hasOwn(graph.reverseLegend, symbol) ? graph.reverseLegend[symbol] : Object.hasOwn(graph.legend, symbol) ? symbol : void 0;
 }
 
-export async function getGraph(t) {
-  if (h && d === t) {
-    if (!g(t)) return h;
-  } else if (!h && function(e) {
-    try {
-      const t = q(e);
-      if (!l(t)) return !1;
-      const n = c(t, "utf-8"), r = JSON.parse(n);
-      if (1 !== r.version || r.path !== e) return !1;
-      m.clear();
-      for (const [e, t] of Object.entries(r.mtimes)) m.set(e, t);
-      return h = r.graph, d = e, !g(e) || (h = null, d = null, m.clear(), !1);
-    } catch (e) {
-      return !1;
-    }
-  }(t)) return h;
-  const n = await e(t);
-  return h = s(n), d = t, y(t), function(e, t) {
-    try {
-      const n = q(e), r = {
-        version: 1,
-        path: e,
-        mtimes: Object.fromEntries(m),
-        graph: t
-      };
-      b(j(n), { recursive: true });
-      a(n, JSON.stringify(r), "utf-8");
-    } catch (e) {}
-  }(t, h), h;
+// Fingerprint both membership and bytes. Editors and checkouts may restore timestamps.
+function graphInputs(root) {
+  let digest = w('sha256');
+  let files = new Map();
+  // A failed read cannot authorize a cache hit or a partial replacement.
+  for (let file of n(root, root, true)) {
+    let data = c(file);
+    digest.update(JSON.stringify([file, data.length])).update(data);
+    files.set(k(file), data);
+  }
+  return { revision: digest.digest('hex'), files };
 }
 
-function g(e) {
-  if (0 === m.size) return !0;
+function readCache(root, revision) {
   try {
-    const t = n(e), r = new Set(t), s = new Set(m.keys());
-    if (t.length !== m.size) return !0;
-    for (const e of t) if (!s.has(e)) return !0;
-    for (const e of s) if (!r.has(e)) return !0;
-    for (const e of t) try {
-      if (i(e).mtimeMs !== m.get(e)) return !0;
-    } catch {
-      return !0;
+    let entry = JSON.parse(c(graphCacheFile(root), 'utf8'));
+    if (entry.version === 2 && entry.graph && entry.path === root && entry.revision === revision) {
+      return entry;
     }
-    return !1;
   } catch {
-    return !0;
+    // Missing or incomplete caches are rebuilt from the project.
+  }
+  return null;
+}
+
+function writeCache(entry) {
+  let file = graphCacheFile(entry.path);
+  try {
+    b(j(file), { recursive: true });
+    a(file, JSON.stringify(entry), 'utf8');
+  } catch {
+    // A read-only cache directory must not prevent an in-memory analysis.
   }
 }
 
-function y(e) {
-  m.clear();
-  try {
-    const t = n(e);
-    for (const e of t) try {
-      m.set(e, i(e).mtimeMs);
-    } catch {}
-  } catch {}
+/**
+ * @param {string} root
+ * @returns {Promise<ReturnType<typeof s>>}
+ */
+export async function getGraph(root) {
+  let inputs = graphInputs(root);
+  if (activeGraph?.path === root && activeGraph.revision === inputs.revision) {
+    return activeGraph.graph;
+  }
+  if (activeGraph?.path !== root) {
+    let entry = readCache(root, inputs.revision);
+    if (entry) {
+      activeGraph = entry;
+      return entry.graph;
+    }
+  }
+  // Parse exactly the bytes that produced this revision, without a second filesystem walk.
+  let graph = s(await e(root, { sources: inputs.files }));
+  activeGraph = { version: 2, path: root, revision: inputs.revision, graph };
+  writeCache(activeGraph);
+  return graph;
 }
 
-export async function getSkeleton(e) {
-  const t = await getGraph(e), n = r(e);
-  return rememberSkeletonRoot(e), o(t, n);
+/**
+ * @param {string} root
+ * @returns {Promise<ReturnType<typeof o>>}
+ */
+export async function getSkeleton(root) {
+  let graph = await getGraph(root);
+  let files = r(root);
+  rememberSkeletonRoot(root);
+  return o(graph, files);
 }
 
 export async function getFocusZone(e = {}) {
@@ -222,7 +233,8 @@ export async function deps(symbol, v) {
 // A legend symbol resolves against the last skeleton graph, then against the graph of the
 // search scope, built without replacing the cached graph; a full name is used as is.
 async function usageName(symbol, scope) {
-  const skeletonRoot = d || rememberedSkeletonRoot() || scope, roots = skeletonRoot === scope ? [ skeletonRoot ] : [ skeletonRoot, scope ];
+  let skeletonRoot = activeGraph?.path || rememberedSkeletonRoot() || scope;
+  let roots = skeletonRoot === scope ? [skeletonRoot] : [skeletonRoot, scope];
   for (const root of roots) {
     const graph = root === skeletonRoot ? await getGraph(root) : s(await e(root));
     if (Object.hasOwn(graph.legend, symbol)) return symbol;
@@ -234,7 +246,9 @@ async function usageName(symbol, scope) {
 // JavaScript call sites come from the AST of every .js/.mjs/.cjs file in the scope, tests
 // included; other languages keep their parser's class and function calls.
 export async function usages(symbol, path) {
-  const scope = path || d || ".", name = await usageName(symbol, scope), found = findUsageSites(scope, name);
+  let scope = path || activeGraph?.path || '.';
+  let name = await usageName(symbol, scope);
+  let found = findUsageSites(scope, name);
   if (!JS_FILE.test(scope) && n(scope).some(file => !JS_FILE.test(file))) {
     const parsed = await e(scope);
     for (const item of [ ...parsed.classes, ...parsed.functions ]) {
@@ -254,7 +268,8 @@ export async function getCallChain(e = {}) {
   if (!t || !n) return {
     error: 'Both "from" and "to" parameters are required'
   };
-  const s = r || d || ".", o = await getGraph(s), c = o.legend[t] || t, i = o.legend[n] || n, a = {};
+  let s = r || activeGraph?.path || '.';
+  let o = await getGraph(s), c = o.legend[t] || t, i = o.legend[n] || n, a = {};
   for (const [e, t, n] of o.edges) a[e] || (a[e] = []), a[e].push(n);
   const l = [ {
     current: c,
@@ -279,10 +294,14 @@ export async function getCallChain(e = {}) {
   };
 }
 
+/** @returns {void} */
 export function invalidateCache() {
-  if (d) try {
-    const e = q(d);
-    l(e) && f(e);
-  } catch (e) {}
-  h = null, d = null, m.clear();
+  if (!activeGraph) return;
+  let file = graphCacheFile(activeGraph.path);
+  activeGraph = null;
+  try {
+    if (l(file)) f(file);
+  } catch {
+    // Disk eviction is best effort. A subsequent read must still validate the inputs.
+  }
 }

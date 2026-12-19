@@ -2,7 +2,17 @@ import { describe as e, it as s, beforeEach as b, afterEach as t } from "node:te
 
 import o from "node:assert";
 
-import { mkdtempSync as r, rmSync as c, existsSync as i, readdirSync as d, readFileSync as f, writeFileSync as w, utimesSync as u } from "node:fs";
+import {
+  mkdtempSync as r,
+  rmSync as c,
+  existsSync as i,
+  readdirSync as d,
+  readFileSync as f,
+  writeFileSync as w,
+  utimesSync as u,
+  mkdirSync,
+  symlinkSync,
+} from 'node:fs';
 
 import { tmpdir as m } from "node:os";
 
@@ -87,6 +97,90 @@ e("graph cache location", () => {
 
     const rebuilt = await (await load()).getGraph(root);
     o.strictEqual(rebuilt.__fromDisk, undefined, "stale cache was rebuilt");
+  });
+
+  s('detects equal-size edits with restored timestamps in memory and after restart', async () => {
+    let root = tmp('pgm-source-');
+    let graph = await load();
+    let file = j(root, 'index.js');
+    let write = name => {
+      w(file, `import './${name}.js';\nexport function ${name}() {}\n`);
+      u(file, 1700000000, 1700000000);
+    };
+    write('first');
+    await graph.getSkeleton(root);
+    write('later');
+    for (let reader of [await load(), graph]) {
+      let updated = await reader.getSkeleton(root);
+      o.deepStrictEqual(Object.values(updated.L), ['later']);
+      o.deepStrictEqual(updated.I['index.js'], ['./later.js']);
+    }
+  });
+
+  s('tracks missing, edited and removed template and style inputs', async () => {
+    let root = tmp('pgm-component-');
+    let graph = await load();
+    let template = j(root, 'Panel.tpl.js');
+    let style = j(root, 'Panel.css.js');
+    w(j(root, 'Panel.js'), [
+      `import template from './Panel.tpl.js';`,
+      `import style from './Panel.css.js';`,
+      'export class Panel extends Symbiote { render() { return template; } }',
+    ].join('\n'));
+    let panel = async () => Object.values((await graph.getSkeleton(root)).W)[0];
+    o.ok(!(await panel()).template);
+    for (let name of ['header', 'footer']) {
+      w(template, `export default '<section ref="${name}"></section>';`);
+      w(style, `export default 'section { color: var(--${name}); }';`);
+      let metadata = await panel();
+      o.deepStrictEqual(metadata.refs, [name]);
+      o.deepStrictEqual(metadata.tokens, ['--' + name]);
+    }
+    c(template);
+    o.ok(!(await panel()).template);
+  });
+
+  s('does not carry ignored filenames to a different root or beyond rule removal', async () => {
+    let first = tmp('pgm-first-');
+    let second = tmp('pgm-second-');
+    let graph = await load();
+    for (let root of [first, second]) w(j(root, 'shared.js'), 'export function shared() {}');
+    let rules = j(first, '.gitignore');
+    w(rules, 'shared.js\n');
+    let names = async root => Object.values((await graph.getSkeleton(root)).L);
+    o.deepStrictEqual(await names(first), []);
+    o.deepStrictEqual(await names(second), ['shared']);
+    o.deepStrictEqual(await names(first), []);
+    c(rules);
+    o.deepStrictEqual(await names(first), ['shared']);
+  });
+
+  s('keeps excluded metadata and symlink targets out of fresh and persisted graphs', async () => {
+    let base = tmp('pgm-scope-');
+    let root = j(base, 'app');
+    let outside = j(base, 'outside');
+    mkdirSync(root);
+    mkdirSync(outside);
+    w(j(root, '.gitignore'), 'private.css.js\n');
+    w(j(root, 'private.css.js'), `export default 'button { color: var(--forbidden); }';`);
+    w(j(outside, 'secret.tpl.js'), `export default '<div ref="forbidden"></div>';`);
+    w(j(outside, 'external.js'), 'export function forbidden() {}');
+    w(j(outside, 'private.txt'), 'private');
+    symlinkSync(outside, j(root, 'linked-folder'), 'dir');
+    symlinkSync(j(outside, 'external.js'), j(root, 'linked.js'), 'file');
+    symlinkSync(j(outside, 'private.txt'), j(root, 'linked.txt'), 'file');
+    w(j(root, 'Panel.js'), [
+      `import template from '../outside/secret.tpl.js';`,
+      `import style from './private.css.js';`,
+      'export class Panel extends Symbiote { render() { return template; } }',
+    ].join('\n'));
+    for (let reader of [await load(), await load()]) {
+      let result = await reader.getSkeleton(root);
+      let [panel] = Object.values(result.W);
+      o.ok(panel);
+      o.ok(!panel.template && !panel.style);
+      o.doesNotMatch(JSON.stringify(result), /forbidden|linked|private\.txt|external\.js/);
+    }
   });
 });
 

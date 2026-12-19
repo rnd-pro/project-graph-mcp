@@ -1,6 +1,6 @@
-import { readFileSync as e, existsSync as t } from "fs";
+import { readFileSync, lstatSync } from 'node:fs';
 
-import { join as r } from "path";
+import { join } from 'node:path';
 
 const i = [ "node_modules", "dist", "build", "coverage", ".next", ".nuxt", ".output", "__pycache__", ".cache", ".turbo", "out" ], n = [ "*.test.js", "*.spec.js", "*.min.js", "*.bundle.js", "*.d.ts", ".project-graph-cache.json" ];
 
@@ -42,15 +42,25 @@ export function resetFilters() {
   }, getFilters();
 }
 
-export function parseGitignore(i) {
-  const n = r(i, ".gitignore");
-  if (!t(n)) return [];
+/**
+ * Load exclusions for this scan, even when the previous root had different rules.
+ * @param {string} root
+ * @returns {string[]}
+ */
+export function parseGitignore(root) {
+  let file = join(root, '.gitignore');
+  s.gitignorePatterns = [];
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return s.gitignorePatterns;
   try {
-    const t = e(n, "utf-8").split("\n").map(e => e.trim()).filter(e => e && !e.startsWith("#")).map(e => e.replace(/\/$/, ""));
-    return s.gitignorePatterns = t, t;
-  } catch (e) {
-    return [];
+    s.gitignorePatterns = readFileSync(file, 'utf8').split('\n')
+      .map(line => line.trim())
+      .filter(line => line && !line.startsWith('#'))
+      .map(line => line.replace(/\/$/, ''));
+  } catch (error) {
+    // The rules may disappear between checking and reading the file.
+    if (error.code !== 'ENOENT') throw error;
   }
+  return s.gitignorePatterns;
 }
 
 export function shouldExcludeDir(e, t = "") {
