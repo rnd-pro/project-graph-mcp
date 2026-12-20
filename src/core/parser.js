@@ -42,7 +42,7 @@ export async function parseFile(e, s) {
       onComment: n
     });
   } catch (e) {
-    return console.warn(`Parse error in ${s}:`, e.message), t;
+    return t;
   }
   const o = function(e, s) {
     const t = new Map;
@@ -101,7 +101,7 @@ export async function parseFile(e, s) {
     },
     ClassDeclaration(e) {
       const n = {
-        name: e.id.name,
+        name: e.id?.name || 'default',
         extends: e.superClass ? e.superClass.name : null,
         methods: [],
         properties: [],
@@ -109,10 +109,20 @@ export async function parseFile(e, s) {
         dbReads: [],
         dbWrites: [],
         file: s,
-        line: e.loc.start.line
+        line: e.loc.start.line,
+        start: e.start
       };
-      for (const s of e.body.body) if ("MethodDefinition" === s.type && "constructor" !== s.key.name) n.methods.push(s.key.name),
-      j(s.value.body, n.calls, n.dbReads, n.dbWrites); else if ("PropertyDefinition" === s.type && "init$" === s.key.name && s.value && "ObjectExpression" === s.value.type) for (const e of s.value.properties) e.key && e.key.name && n.properties.push(e.key.name);
+      for (let member of e.body.body) {
+        if (member.type === 'MethodDefinition' && member.key.name !== 'constructor') {
+          n.methods.push(member.key.name);
+          extractDbAccess(member.value.body, n.dbReads, n.dbWrites);
+        } else if (member.type === 'PropertyDefinition' && member.key.name === 'init$'
+          && member.value?.type === 'ObjectExpression') {
+          for (let property of member.value.properties) {
+            if (property.key?.name) n.properties.push(property.key.name);
+          }
+        }
+      }
       t.classes.push(n);
     },
     FunctionDeclaration(e) {
@@ -144,38 +154,421 @@ export async function parseFile(e, s) {
           dbReads: [],
           dbWrites: [],
           file: s,
-          line: e.loc.start.line
+          line: e.loc.start.line,
+          start: e.start
         };
-        j(e.body, a.calls, a.dbReads, a.dbWrites), t.functions.push(a);
+        extractDbAccess(e.body, a.dbReads, a.dbWrites);
+        t.functions.push(a);
       }
     }
   });
   for (const e of t.functions) e.exported = i.has(e.name);
-  return t.exports = [ ...i ], t;
+  t.exports = [ ...i ];
+  let evidence = collectCallEvidence(r);
+  t.callables = evidence.callables;
+  t.bindings = evidence.exports;
+  let definitions = new Map(t.callables.map(item => [item.key, item]));
+  for (let item of t.functions) {
+    let definition = definitions.get(item.start);
+    if (definition) item.calls = definition.calls.map(call => call.name);
+  }
+  let classes = new Map(t.classes.map(item => [item.start, item]));
+  for (let definition of t.callables) {
+    let owner = classes.get(definition.owner);
+    if (!owner) continue;
+    for (let { name } of definition.calls) {
+      let displayName = name.startsWith('this.') ? name.slice(5) : name;
+      if (!owner.calls.includes(displayName)) owner.calls.push(displayName);
+    }
+  }
+  return t;
+}
+
+const CALLABLE_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
+
+function propertyName(node) {
+  if (!node) return null;
+  if (node.type === 'Identifier' || node.type === 'PrivateIdentifier') return node.name;
+  return node.type === 'Literal' && typeof node.value === 'string' ? node.value : null;
+}
+
+function newScope(parent, caller = null, receiver = null, functionBoundary = false) {
+  return { parent, caller, receiver, functionBoundary, bindings: new Map() };
+}
+
+function lookupBinding(scope, name) {
+  for (let current = scope; current; current = current.parent) {
+    if (current.bindings.has(name)) return current.bindings.get(name);
+  }
+  return null;
+}
+
+class CallEvidenceCollector {
+  constructor() {
+    this.root = newScope(null, null, null, true);
+    this.callables = [];
+    this.definitions = new Map();
+    this.pending = [];
+    this.writes = [];
+    this.exports = [];
+  }
+
+  define(node, name, kind, owner = null) {
+    let item = {
+      key: node.start, name, kind, owner: owner?.key ?? null,
+      line: node.loc.start.line, start: node.start, end: node.end, calls: [], exported: false,
+    };
+    this.callables.push(item);
+    this.definitions.set(item.key, item);
+    if (owner && !owner.accessor) {
+      let slot = owner.slot ? `${owner.slot}:${name}` : name;
+      owner.members.set(slot, { key: item.key });
+    }
+    return item;
+  }
+
+  bindPattern(pattern, scope, binding = null) {
+    if (!pattern) return;
+    if (pattern.type === 'Identifier') scope.bindings.set(pattern.name, binding);
+    else if (pattern.type === 'AssignmentPattern') this.bindPattern(pattern.left, scope);
+    else if (pattern.type === 'RestElement') this.bindPattern(pattern.argument, scope);
+    else if (pattern.type === 'ArrayPattern') {
+      for (let item of pattern.elements) this.bindPattern(item, scope);
+    } else if (pattern.type === 'ObjectPattern') {
+      for (let item of pattern.properties) this.bindPattern(item.value || item.argument, scope);
+    }
+  }
+
+  visitChildren(node, scope) {
+    for (let value of Object.values(node)) {
+      if (Array.isArray(value)) {
+        for (let child of value) if (child?.type) this.visit(child, scope);
+      } else if (value?.type) {
+        this.visit(value, scope);
+      }
+    }
+  }
+
+  visitFunction(node, scope, name, owner = null) {
+    let item = name ? this.define(node, name, 'function', owner) : null;
+    if (node.type === 'FunctionDeclaration' && node.id && item) {
+      scope.bindings.set(node.id.name, { key: item.key });
+    }
+    let receiver = owner || (node.type === 'ArrowFunctionExpression' ? scope.receiver : null);
+    let inner = newScope(scope, item || scope.caller, receiver, true);
+    if (node.id && item) inner.bindings.set(node.id.name, { key: item.key });
+    for (let param of node.params) this.bindPattern(param, inner);
+    for (let param of node.params) this.visit(param, inner);
+    this.visit(node.body, inner);
+    return item;
+  }
+
+  visitClass(node, scope, name) {
+    let className = name || node.id?.name;
+    let item = className && this.define(node, className, 'class');
+    let container = { key: item?.key, members: new Map() };
+    if (item) item.members = container.members;
+    let inner = newScope(scope);
+    if (node.id && item) inner.bindings.set(node.id.name, { key: item.key });
+    if (node.superClass) this.visit(node.superClass, scope);
+    for (let member of node.body.body) this.visitClassMember(member, inner, container, item);
+    return item && { key: item.key };
+  }
+
+  visitClassMember(member, scope, container, item) {
+    if (member.computed) this.visit(member.key, scope);
+    let key = !member.computed && propertyName(member.key);
+    let owner = {
+      ...container, slot: member.static ? 'static' : 'instance',
+      accessor: member.kind === 'get' || member.kind === 'set',
+    };
+    let inner = newScope(scope, null, owner);
+    if (key && item && (member.type === 'MethodDefinition'
+      || (member.type === 'PropertyDefinition' && CALLABLE_TYPES.has(member.value?.type)))) {
+      let value = this.visitValue(member.value, inner, key, owner);
+      if (value) {
+        let method = this.definitions.get(value.key);
+        method.start = member.start;
+        method.static = member.static;
+        method.accessor = owner.accessor;
+      }
+    } else if (member.type === 'StaticBlock') {
+      this.visitChildren(member, inner);
+    } else if (member.value) {
+      this.visit(member.value, inner);
+    }
+  }
+
+  visitObject(node, scope, name) {
+    let container = { name, members: new Map() };
+    for (let prop of node.properties) {
+      let key = !prop.computed && propertyName(prop.key);
+      if (prop.computed) this.visit(prop.key, scope);
+      if (prop.type === 'Property' && key && CALLABLE_TYPES.has(prop.value.type)) {
+        let accessor = prop.kind === 'get' || prop.kind === 'set';
+        let owner = { ...container, accessor };
+        let value = this.visitValue(prop.value, scope, key, prop.method ? owner : null);
+        if (value && prop.method) this.definitions.get(value.key).start = prop.start;
+        if (value && !prop.method && !accessor) container.members.set(key, value);
+      } else if (prop.type === 'Property' && key
+        && (prop.value.type === 'Identifier' || prop.value.type === 'MemberExpression')) {
+        this.visit(prop.value, scope);
+        container.members.set(key, { alias: prop.value, scope });
+      } else {
+        this.visit(prop.value || prop.argument, scope);
+      }
+    }
+    return { object: container };
+  }
+
+  visitValue(node, scope, name = null, owner = null) {
+    if (!node) return null;
+    if (CALLABLE_TYPES.has(node.type)) {
+      let item = this.visitFunction(node, scope, name || node.id?.name, owner);
+      return item && { key: item.key };
+    }
+    if (node.type === 'ClassExpression' || node.type === 'ClassDeclaration') {
+      return this.visitClass(node, scope, name);
+    }
+    if (node.type === 'ObjectExpression') return this.visitObject(node, scope, name);
+    if (node.type === 'NewExpression') {
+      this.visit(node, scope);
+      return { instance: node.callee, scope };
+    }
+    if (node.type === 'Identifier' || node.type === 'MemberExpression') {
+      this.visit(node, scope);
+      return { alias: node, scope };
+    }
+    this.visit(node, scope);
+    return null;
+  }
+
+  visitExport(node, scope) {
+    let declaration = node.declaration;
+    if (declaration) {
+      if (node.type === 'ExportDefaultDeclaration') {
+        if (declaration.id) this.exports.push(['default', declaration.id.name]);
+        else {
+          let value = this.visitValue(declaration, scope, 'default');
+          if (value) this.exports.push(['default', value]);
+          return;
+        }
+      } else if (declaration.id) {
+        this.exports.push([declaration.id.name, declaration.id.name]);
+      } else if (declaration.type === 'VariableDeclaration') {
+        for (let entry of declaration.declarations) {
+          if (entry.id.type === 'Identifier') this.exports.push([entry.id.name, entry.id.name]);
+        }
+      }
+      this.visit(declaration, scope);
+    }
+    if (!node.source) {
+      for (let spec of node.specifiers || []) {
+        this.exports.push([propertyName(spec.exported), spec.local.name]);
+      }
+    }
+  }
+
+  visitVariables(node, scope) {
+    let destination = scope;
+    if (node.kind === 'var') {
+      while (!destination.functionBoundary) destination = destination.parent;
+    }
+    for (let entry of node.declarations) {
+      let name = entry.id.type === 'Identifier' ? entry.id.name : null;
+      let value = this.visitValue(entry.init, scope, name);
+      this.bindPattern(entry.id, destination, value);
+    }
+  }
+
+  visit(node, scope) {
+    if (!node) return;
+    switch (node.type) {
+      case 'ImportDeclaration':
+        for (let spec of node.specifiers) {
+          let name = spec.type === 'ImportDefaultSpecifier' ? 'default'
+            : spec.type === 'ImportNamespaceSpecifier' ? '*' : propertyName(spec.imported);
+          scope.bindings.set(spec.local.name, { source: node.source.value, name });
+        }
+        break;
+      case 'ExportNamedDeclaration':
+      case 'ExportDefaultDeclaration':
+        this.visitExport(node, scope);
+        break;
+      case 'VariableDeclaration':
+        this.visitVariables(node, scope);
+        break;
+      case 'FunctionDeclaration':
+        this.visitFunction(node, scope, node.id?.name);
+        break;
+      case 'ClassDeclaration': {
+        let value = this.visitClass(node, scope, node.id?.name);
+        if (node.id) scope.bindings.set(node.id.name, value);
+        break;
+      }
+      case 'ObjectExpression':
+      case 'ClassExpression':
+        this.visitValue(node, scope);
+        break;
+      case 'BlockStatement':
+      case 'CatchClause':
+      case 'ForStatement':
+      case 'ForInStatement':
+      case 'ForOfStatement': {
+        let inner = newScope(scope, scope.caller, scope.receiver);
+        if (node.type === 'CatchClause') this.bindPattern(node.param, inner);
+        if ((node.type === 'ForInStatement' || node.type === 'ForOfStatement')
+          && node.left.type !== 'VariableDeclaration') {
+          this.writes.push({ target: node.left, scope: inner });
+        }
+        this.visitChildren(node, inner);
+        break;
+      }
+      case 'SwitchStatement': {
+        this.visit(node.discriminant, scope);
+        let inner = newScope(scope, scope.caller, scope.receiver);
+        for (let entry of node.cases) this.visit(entry, inner);
+        break;
+      }
+      case 'CallExpression':
+      case 'NewExpression':
+        if (scope.caller) this.pending.push({ caller: scope.caller, callee: node.callee, scope });
+        this.visitChildren(node, scope);
+        break;
+      case 'AssignmentExpression':
+      case 'UpdateExpression': {
+        let target = node.left || node.argument;
+        this.writes.push({ target, scope });
+        this.visitChildren(node, scope);
+        break;
+      }
+      default:
+        if (CALLABLE_TYPES.has(node.type)) this.visitFunction(node, scope, node.id?.name);
+        else this.visitChildren(node, scope);
+    }
+  }
+
+  resolve(expression, scope, seen = new Set()) {
+    if (!expression) return null;
+    if (expression.type === 'ChainExpression') return this.resolve(expression.expression, scope, seen);
+    if (expression.type === 'Identifier') {
+      return this.dereference(lookupBinding(scope, expression.name), seen);
+    }
+    if (expression.type !== 'MemberExpression' || expression.computed) return null;
+    let member = propertyName(expression.property);
+    if (!member) return null;
+    let access = expression.object.type === 'NewExpression' ? 'instance' : null;
+    let object = expression.object.type === 'ThisExpression' ? scope.receiver
+      : expression.object.type === 'NewExpression' ? this.resolve(expression.object.callee, scope, seen)
+      : this.resolve(expression.object, scope, seen);
+    if (object?.instance) {
+      access = 'instance';
+      object = this.resolve(object.instance, object.scope, seen);
+    }
+    if (!object) return null;
+    if (object.source && object.name === '*') return { source: object.source, name: member };
+    if (object.source) return { ...object, member, access: access || 'static' };
+    let container = object.object || object;
+    let members = container.members || this.definitions.get(container.key)?.members;
+    let slot = access || container.slot
+      || (this.definitions.get(container.key)?.kind === 'class' ? 'static' : null);
+    return this.dereference(members?.get(slot ? `${slot}:${member}` : member), seen);
+  }
+
+  dereference(binding, seen = new Set()) {
+    if (!binding || seen.has(binding)) return null;
+    seen.add(binding);
+    if (binding.alias) return this.resolve(binding.alias, binding.scope, seen);
+    return binding;
+  }
+
+  invalidateWrite(target, scope) {
+    if (!target) return;
+    if (target.type === 'Identifier') {
+      for (let current = scope; current; current = current.parent) {
+        if (current.bindings.has(target.name)) {
+          current.bindings.set(target.name, null);
+          break;
+        }
+      }
+    } else if (target.type === 'MemberExpression') {
+      let object = target.object.type === 'ThisExpression' ? scope.receiver
+        : this.resolve(target.object, scope);
+      let container = object?.object || object;
+      let members = container?.members || this.definitions.get(container?.key)?.members;
+      if (!members) return;
+      let member = !target.computed && propertyName(target.property);
+      if (!member) members.clear();
+      else {
+        let slot = container.slot
+          || (this.definitions.get(container.key)?.kind === 'class' ? 'static' : null);
+        members.delete(slot ? `${slot}:${member}` : member);
+      }
+    } else if (target.type === 'ObjectPattern' || target.type === 'ArrayPattern') {
+      for (let item of target.properties || target.elements) {
+        this.invalidateWrite(item?.value || item?.argument || item, scope);
+      }
+    } else if (target.type === 'AssignmentPattern' || target.type === 'RestElement') {
+      this.invalidateWrite(target.left || target.argument, scope);
+    }
+  }
+
+  finish() {
+    for (let { target, scope } of this.writes) this.invalidateWrite(target, scope);
+    for (let { caller, callee, scope } of this.pending) {
+      let name = callText(callee);
+      if (!name) continue;
+      let target = this.resolve(callee, scope);
+      if (target && (target.key !== undefined || target.source)) caller.calls.push({ name, target });
+      else caller.calls.push({ name });
+    }
+    let exported = Object.create(null);
+    for (let [name, binding] of this.exports) {
+      let value = typeof binding === 'string' ? this.root.bindings.get(binding) : binding;
+      value = this.dereference(value);
+      if (value?.key !== undefined) {
+        exported[name] = value.key;
+        this.definitions.get(value.key).exported = true;
+      } else if (value?.object) {
+        let members = Object.create(null);
+        for (let [member, item] of value.object.members) {
+          let target = this.dereference(item);
+          if (target?.key !== undefined) members[member] = target.key;
+        }
+        exported[name] = { members };
+      }
+    }
+    for (let item of this.callables) delete item.members;
+    return { callables: this.callables, exports: exported };
+  }
+}
+
+function callText(node) {
+  if (node.type === 'ChainExpression') return callText(node.expression);
+  if (node.type === 'Identifier') return node.name;
+  if (node.type === 'ThisExpression') return 'this';
+  if (node.type === 'NewExpression') {
+    let callee = callText(node.callee);
+    return callee && `new ${callee}()`;
+  }
+  if (node.type === 'MemberExpression' && !node.computed) {
+    let object = callText(node.object);
+    return object && `${object}.${propertyName(node.property)}`;
+  }
+  return null;
+}
+
+function collectCallEvidence(ast) {
+  let collector = new CallEvidenceCollector();
+  collector.visit(ast, collector.root);
+  return collector.finish();
 }
 
 const b = new Set([ "query", "execute", "raw", "exec", "queryFile", "none", "one", "many", "any", "oneOrNone", "manyOrNone", "result" ]);
 
-function j(e, s, t, n) {
+function extractDbAccess(e, t, n) {
   e && c.simple(e, {
     CallExpression(e) {
-      const r = e.callee;
-      if ("MemberExpression" === r.type) {
-        const e = r.object, t = r.property;
-        if ("Identifier" === t.type) if ("Identifier" === e.type) {
-          const n = `${e.name}.${t.name}`;
-          s.includes(n) || s.push(n);
-        } else if ("MemberExpression" === e.type && "Identifier" === e.property.type) {
-          const n = `${e.property.name}.${t.name}`;
-          s.includes(n) || s.push(n);
-        } else if ("ThisExpression" === e.type) {
-          const e = t.name;
-          s.includes(e) || s.push(e);
-        }
-      } else if ("Identifier" === r.type) {
-        const e = r.name;
-        s.includes(e) || s.push(e);
-      }
       if (t && n) {
         const s = function(e) {
           const s = e.callee;
@@ -343,6 +736,8 @@ export async function parseProject(root, options = {}) {
     exports: [],
     tables: [],
     fileImports: {},
+    callables: {},
+    bindings: {},
     web: []
   };
   let a = i(root);
@@ -353,6 +748,10 @@ export async function parseProject(root, options = {}) {
     n.files.push(r), n.classes.push(...i.classes), n.functions.push(...i.functions),
     n.imports.push(...i.imports), n.exports.push(...i.exports), i.tables?.length && n.tables.push(...i.tables);
     if (i.importSources?.length) n.fileImports[r] = i.importSources;
+    if (i.callables) {
+      n.callables[r] = i.callables;
+      n.bindings[r] = i.bindings;
+    }
     i.web && (l[r] = i.web);
   } catch (e) {}
   if (options.recursive) {
@@ -363,6 +762,12 @@ export async function parseProject(root, options = {}) {
       for (const t of e.files) n.files.push(r(s.path, t));
       for (const t of e.classes) t.file = r(s.path, t.file), n.classes.push(t);
       for (const t of e.functions) t.file = r(s.path, t.file), n.functions.push(t);
+      for (let [file, entries] of Object.entries(e.callables)) {
+        let path = r(s.path, file);
+        n.callables[path] = entries;
+        n.bindings[path] = e.bindings[file];
+      }
+      for (let [file, imports] of Object.entries(e.fileImports)) n.fileImports[r(s.path, file)] = imports;
       n.imports.push(...e.imports), n.exports.push(...e.exports), e.tables?.length && n.tables.push(...e.tables),
       e.web?.length && n.web.push(...e.web.map(e => ({
         ...e,

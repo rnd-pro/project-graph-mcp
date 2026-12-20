@@ -1,10 +1,10 @@
-import { readdirSync, statSync } from "fs";
+import { lstatSync, readdirSync } from 'node:fs';
 
-import { join, relative } from "path";
+import { join, relative } from 'node:path';
 
-import { parse } from "../../vendor/acorn.mjs";
+import { parse } from '../../vendor/acorn.mjs';
 
-import { shouldExcludeDir, shouldExcludeFile, parseGitignore } from "./filters.js";
+import { shouldExcludeDir, shouldExcludeFile, parseGitignore } from './filters.js';
 
 const JS_FAMILY = /\.[cm]?js$/;
 
@@ -19,26 +19,27 @@ const TEST_FILE = /\.(?:test|spec)\.[cm]?js$/;
  * @returns {string[]} absolute paths
  */
 export function findConsumerFiles(dir, root = dir) {
+  try {
+    if (!lstatSync(dir).isDirectory()) return [];
+  } catch {
+    return [];
+  }
   if (dir === root) parseGitignore(root);
   let files = [];
   let entries;
   try {
-    entries = readdirSync(dir);
+    entries = readdirSync(dir, { withFileTypes: true });
   } catch {
     return files;
   }
   let relDir = relative(root, dir);
-  for (let name of entries) {
+  for (let entry of entries) {
+    let name = entry.name;
     let path = join(dir, name);
-    let stat;
-    try {
-      stat = statSync(path);
-    } catch {
-      continue;
-    }
-    if (stat.isDirectory()) {
+    if (entry.isDirectory()) {
       if (!shouldExcludeDir(name, relDir)) files.push(...findConsumerFiles(path, root));
-    } else if (JS_FAMILY.test(name) && (TEST_FILE.test(name) || !shouldExcludeFile(name, relDir))) {
+    } else if (entry.isFile() && JS_FAMILY.test(name)
+      && (TEST_FILE.test(name) || !shouldExcludeFile(name, relDir))) {
       files.push(path);
     }
   }
@@ -51,13 +52,13 @@ export function findConsumerFiles(dir, root = dir) {
  * @returns {Object|null} acorn AST, or null when the file does not parse
  */
 export function parseJS(code) {
-  for (let sourceType of [ "module", "script" ]) {
+  for (let sourceType of ['module', 'script']) {
     try {
       return parse(code, {
-        ecmaVersion: "latest",
+        ecmaVersion: 'latest',
         sourceType,
         locations: true,
-        allowHashBang: true
+        allowHashBang: true,
       });
     } catch {}
   }

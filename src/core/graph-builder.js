@@ -1,5 +1,11 @@
+import { posix } from 'node:path';
+
+/**
+ * @param {string[]} s
+ * @returns {Record<string, string>}
+ */
 export function minifyLegend(s) {
-  const t = {}, o = new Set;
+  const t = Object.create(null), o = new Set;
   for (const n of s) {
     let s = e(n), c = 1;
     for (;o.has(s); ) s = e(n) + c, c++;
@@ -40,94 +46,248 @@ function compactWeb(e) {
   return s;
 }
 
-// Edges from a class or function to the classes, methods and functions it calls.
-function addCallEdges(edges, from, calls, legend) {
-  for (const call of calls || []) {
-    if (call.includes(".")) {
-      const [owner, member] = call.split(".");
-      Object.hasOwn(legend, owner) && edges.push([ from, "→", `${legend[owner]}.${Object.hasOwn(legend, member) ? legend[member] : member}` ]);
-    } else if (Object.hasOwn(legend, call)) {
-      edges.push([ from, "→", legend[call] ]);
+// Resolve imports only against the inventory admitted by the scanner.
+function importedFile(file, source, files) {
+  if (!source?.startsWith('./') && !source?.startsWith('../')) return null;
+  let path = posix.normalize(posix.join(posix.dirname(file), source));
+  return [path, path + '.js', posix.join(path, 'index.js')].find(item => files.has(item)) || null;
+}
+
+function graphDefinitions(project) {
+  let definitions = [];
+  let byKey = new Map();
+  let add = item => {
+    let key = definitionKey(item.file, item.key);
+    if (byKey.has(key)) return;
+    byKey.set(key, item);
+    definitions.push(item);
+  };
+  let parsed = project.callables || {};
+  let parsedByKey = new Map();
+  for (let [file, entries] of Object.entries(parsed)) {
+    for (let entry of entries) parsedByKey.set(definitionKey(file, entry.key), entry);
+  }
+  let find = item => parsedByKey.get(definitionKey(item.file, item.start));
+  for (let item of project.classes || []) {
+    let definition = find(item);
+    let legacy = {
+      ...item, key: `class:${item.line}:${item.name}`, kind: 'class', data: item,
+    };
+    add(definition ? { ...definition, file: item.file, data: item } : legacy);
+    if (!definition) {
+      for (let method of item.methods || []) {
+        add({
+          file: item.file, key: `${legacy.key}:${method}`, owner: legacy.key,
+          name: method, kind: 'function', line: item.line, legacy: true,
+        });
+      }
     }
+  }
+  for (let item of project.functions || []) {
+    let definition = find(item);
+    add(definition ? { ...definition, file: item.file, data: item } : {
+      ...item, key: `function:${item.line}:${item.name}`, kind: 'function', data: item,
+    });
+  }
+  for (let [file, entries] of Object.entries(parsed)) {
+    for (let entry of entries) add({ ...entry, file });
+  }
+  return { definitions, byKey };
+}
+
+function definitionKey(file, key) {
+  return `${file}:${key}`;
+}
+
+function allocateSymbols(definitions, byKey, graph) {
+  let symbols = new Map();
+  let names = new Map();
+  let bareNames = new Map();
+  let used = new Set();
+  for (let item of definitions) {
+    let owner = byKey.get(definitionKey(item.file, item.owner));
+    item.fullName = owner?.kind === 'class' ? `${owner.name}.${item.name}` : item.name;
+    names.set(item.fullName, (names.get(item.fullName) || 0) + 1);
+    bareNames.set(item.name, (bareNames.get(item.name) || 0) + 1);
+  }
+  let rank = item => item.kind === 'class' ? 0 : item.data ? 1 : 2;
+  let ordered = [...definitions].sort((a, b) => rank(a) - rank(b)
+    || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0)
+    || a.line - b.line || String(a.key).localeCompare(String(b.key)));
+  for (let item of ordered) {
+    let name = names.get(item.fullName) === 1 ? item.fullName
+      : `${item.file}:${item.line}:${item.fullName}`;
+    if (Object.hasOwn(graph.legend, name)) name += `:${item.key}`;
+    let base = item.legacy
+      ? `${symbols.get(definitionKey(item.file, item.owner))}.${e(item.name)}` : e(item.name);
+    let symbol = base;
+    for (let suffix = 1; used.has(symbol)
+      || (bareNames.has(symbol) && (symbol !== item.name || bareNames.get(symbol) > 1)); suffix++) {
+      symbol = base + suffix;
+    }
+    used.add(symbol);
+    graph.legend[name] = symbol;
+    graph.reverseLegend[symbol] = name;
+    symbols.set(definitionKey(item.file, item.key), symbol);
+  }
+  return symbols;
+}
+
+function createDefinitionNode(item, project, graph, webByClass, symbol) {
+  let data = item.data || {};
+  let node = {
+    t: item.kind === 'class' ? 'C' : 'F', n: item.name, q: item.fullName,
+    f: item.file, l: item.line, e: item.exported,
+  };
+  if (item.kind !== 'class') {
+    node.c = (item.calls || []).map(call => typeof call === 'string' ? call : call.name);
+    node.b = item.start;
+    node.z = item.end;
+  } else {
+    node.x = data.extends || undefined;
+    node.$ = data.properties?.length ? data.properties : undefined;
+    if (!project.callables?.[item.file]) node.c = data.calls || [];
+    let web = webByClass.get(`${item.file}:${item.name}`);
+    if (web) node.w = graph.web[symbol] = compactWeb(web);
+  }
+  let imports = data.imports || [];
+  if (item.kind === 'class' && !imports.length) {
+    imports = (graph.fileImports[item.file] || []).map(entry => entry.s).filter(Boolean);
+  }
+  if (imports.length) node.i = imports;
+  return node;
+}
+
+function memberKey(file, owner, access, name) {
+  return `${file}:${owner}:${access}:${name}`;
+}
+
+function indexCallTargets(definitions, symbols) {
+  let members = new Map();
+  let uniqueNames = new Map();
+  for (let item of definitions) {
+    let symbol = symbols.get(definitionKey(item.file, item.key));
+    for (let name of new Set([item.name, item.fullName])) {
+      uniqueNames.set(name, uniqueNames.has(name) ? null : symbol);
+    }
+    if (item.owner !== null && item.owner !== undefined && !item.accessor) {
+      let slot = memberKey(item.file, item.owner, item.static ? 'static' : 'instance', item.name);
+      members.set(slot, symbol);
+    }
+  }
+  return { members, uniqueNames };
+}
+
+function resolveCallTarget(item, target, project, state) {
+  let { symbols, files, members } = state;
+  if (!target) return null;
+  if (target.key !== undefined) return symbols.get(definitionKey(item.file, target.key));
+  let file = importedFile(item.file, target.source, files);
+  let bindings = file && Object.hasOwn(project.bindings || {}, file) ? project.bindings[file] : null;
+  let key = bindings && Object.hasOwn(bindings, target.name) ? bindings[target.name] : null;
+  if (key === undefined || key === null) return null;
+  if (target.member) {
+    if (typeof key === 'object') {
+      let member = key.members && Object.hasOwn(key.members, target.member)
+        ? key.members[target.member] : null;
+      return member == null ? null : symbols.get(definitionKey(file, member));
+    }
+    return members.get(memberKey(file, key, target.access || 'static', target.member));
+  }
+  return typeof key === 'object' ? null : symbols.get(definitionKey(file, key));
+}
+
+function legacyCallTarget(name, uniqueNames, nodes) {
+  if (uniqueNames.get(name)) return uniqueNames.get(name);
+  let [owner, member] = name.split('.');
+  let ownerSymbol = uniqueNames.get(owner);
+  if (!member || nodes[ownerSymbol]?.t !== 'C') return null;
+  return `${ownerSymbol}.${uniqueNames.get(member) || member}`;
+}
+
+function addDefinitionEdges(definitions, project, graph, state) {
+  let { symbols, uniqueNames } = state;
+  for (let item of definitions) {
+    let symbol = symbols.get(definitionKey(item.file, item.key));
+    if (item.owner !== null && item.owner !== undefined) {
+      let owner = symbols.get(definitionKey(item.file, item.owner));
+      if (owner) (graph.nodes[owner].m ||= []).push(symbol);
+    }
+    let targets = new Set();
+    for (let call of item.calls || []) {
+      // Legacy language parsers supply names only. JavaScript supplies explicit evidence.
+      let target = typeof call === 'string' ? legacyCallTarget(call, uniqueNames, graph.nodes)
+        : resolveCallTarget(item, call.target, project, state);
+      if (target) targets.add(target);
+    }
+    for (let target of targets) graph.edges.push([symbol, '→', target]);
+    for (let table of item.data?.dbReads || []) graph.edges.push([symbol, 'R→', table]);
+    for (let table of item.data?.dbWrites || []) graph.edges.push([symbol, 'W→', table]);
   }
 }
 
-export function buildGraph(e) {
-  const s = e.classes || [], t = e.functions || [], o = [ ...s.map(e => e.name), ...t.map(e => e.name), ...s.flatMap(e => e.methods || []) ], n = minifyLegend([ ...new Set(o) ]), c = Object.fromEntries(Object.entries(n).map(([e, s]) => [ s, e ])), _webByClass = new Map((e.web || []).map(e => [ `${e.file}:${e.className}`, e ])), _fileImports = e.fileImports || {}, f = {
-    v: 1,
-    legend: n,
-    reverseLegend: c,
+function addGraphMetadata(project, definitions, byKey, graph) {
+  let { nodes } = graph;
+  for (let table of project.tables || []) {
+    nodes[table.name] = { t: 'T', cols: table.columns.map(column => column.name), f: table.file };
+  }
+  let tags = Object.create(null);
+  for (let [symbol, web] of Object.entries(graph.web)) if (web.tag) tags[web.tag] = symbol;
+  for (let [symbol, web] of Object.entries(graph.web)) {
+    for (let file of [web.template, web.style].filter(Boolean)) graph.edges.push([symbol, 'F→', file]);
+    for (let child of web.children || []) {
+      if (tags[child] && tags[child] !== symbol) graph.edges.push([symbol, 'E→', tags[child]]);
+    }
+  }
+  let incoming = new Set(graph.edges.filter(edge => edge[1] === '→').map(edge => edge[2]));
+  for (let [symbol, node] of Object.entries(nodes)) {
+    if (node.t === 'F' && !node.e && !incoming.has(symbol)) graph.orphans.push(graph.reverseLegend[symbol]);
+  }
+  let methods = Object.create(null);
+  for (let item of definitions) {
+    if (item.owner === null || item.owner === undefined) continue;
+    let owner = byKey.get(definitionKey(item.file, item.owner));
+    if (owner?.kind !== 'class') continue;
+    (methods[item.name] ||= []).push(`${owner.name}:${owner.line}`);
+  }
+  for (let [name, entries] of Object.entries(methods)) {
+    if (entries.length > 1) graph.duplicates[name] = entries;
+  }
+}
+
+/**
+ * @param {object} project Parsed project inventory and call evidence.
+ * @returns {object} Graph with definition-specific symbols and edges.
+ */
+export function buildGraph(project) {
+  let { definitions, byKey } = graphDefinitions(project);
+  let files = new Set(project.files || []);
+  let graph = {
+    v: 2, legend: Object.create(null), reverseLegend: Object.create(null),
+    nodes: Object.create(null), edges: [], orphans: [], duplicates: Object.create(null),
     stats: {
-      files: (e.files || []).length,
-      classes: s.length,
-      functions: t.length,
-      tables: (e.tables || []).length
+      files: files.size, classes: (project.classes || []).length,
+      functions: (project.functions || []).length, tables: (project.tables || []).length,
     },
-    nodes: {},
-    edges: [],
-    orphans: [],
-    duplicates: {},
-    files: e.files || [],
-    fileImports: _fileImports,
-    web: {}
+    files: project.files || [], fileImports: project.fileImports || {}, web: {},
   };
-  for (const e of s) {
-    const s = n[e.name], _imports = e.imports?.length ? e.imports : (_fileImports[e.file] || []).map(e => e.s).filter(Boolean), _web = _webByClass.get(`${e.file}:${e.name}`);
-    f.nodes[s] = {
-      t: "C",
-      x: e.extends || void 0,
-      m: (e.methods || []).map(e => Object.hasOwn(n, e) ? n[e] : e),
-      $: (e.properties || []).length ? e.properties : void 0,
-      i: _imports.length ? _imports : void 0,
-      f: e.file || void 0,
-      l: e.line || void 0
-    };
-    if (_web) {
-      const e = compactWeb(_web);
-      f.nodes[s].w = e, f.web[s] = e;
-    }
-    addCallEdges(f.edges, s, e.calls, n);
+  let symbols = allocateSymbols(definitions, byKey, graph);
+  let webByClass = new Map((project.web || []).map(item => [`${item.file}:${item.className}`, item]));
+  for (let [key, symbol] of symbols) {
+    let item = byKey.get(key);
+    graph.nodes[symbol] = createDefinitionNode(item, project, graph, webByClass, symbol);
   }
-  for (const e of t) {
-    const s = n[e.name];
-    f.nodes[s] = {
-      t: "F",
-      e: e.exported,
-      f: e.file || void 0,
-      l: e.line || void 0
-    };
-    addCallEdges(f.edges, s, (e.calls || []).filter(t => t !== e.name), n);
-    for (const t of e.dbReads || []) f.edges.push([ s, "R→", t ]);
-    for (const t of e.dbWrites || []) f.edges.push([ s, "W→", t ]);
-  }
-  for (const e of s) {
-    const s = n[e.name];
-    for (const t of e.dbReads || []) f.edges.push([ s, "R→", t ]);
-    for (const t of e.dbWrites || []) f.edges.push([ s, "W→", t ]);
-  }
-  for (const s of e.tables || []) f.nodes[s.name] = {
-    t: "T",
-    cols: s.columns.map(e => e.name),
-    f: s.file || void 0
-  };
-  const _tagToAlias = {};
-  for (const [e, s] of Object.entries(f.web)) s.tag && (_tagToAlias[s.tag] = e);
-  for (const [e, s] of Object.entries(f.web)) {
-    for (const t of [ s.template, s.style ].filter(Boolean)) f.edges.push([ e, "F→", t ]);
-    for (const t of s.children || []) _tagToAlias[t] && _tagToAlias[t] !== e && f.edges.push([ e, "E→", _tagToAlias[t] ]);
-  }
-  const l = new Set;
-  for (const e of f.edges) {
-    const s = e[2].split(".")[0];
-    l.add(s);
-  }
-  for (const e of Object.keys(f.nodes)) l.has(e) || "F" !== f.nodes[e].t || f.nodes[e].e || f.orphans.push(c[e]);
-  const i = Object.create(null);
-  for (const e of s) for (const s of e.methods || []) i[s] || (i[s] = []), i[s].push(`${e.name}:${e.line}`);
-  for (const [e, s] of Object.entries(i)) s.length > 1 && (f.duplicates[e] = s);
-  return f;
+  let targets = indexCallTargets(definitions, symbols);
+  addDefinitionEdges(definitions, project, graph, { symbols, files, ...targets });
+  addGraphMetadata(project, definitions, byKey, graph);
+  return graph;
 }
 
+/**
+ * @param {ReturnType<typeof buildGraph>} e
+ * @param {string[] | null} [s]
+ * @returns {object}
+ */
 export function createSkeleton(e, s = null) {
   const t = {}, o = {};
   for (const [s, n] of Object.entries(e.legend)) {

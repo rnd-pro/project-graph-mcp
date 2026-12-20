@@ -174,10 +174,23 @@ describe('legend symbols across CLI processes', () => {
 
   it('deps lists calls between functions and matches callers by exact symbol', () => {
     let project = makeProject();
-    let symbolOf = Object.fromEntries(Object.entries(cli(project, ['skeleton', 'src']).L).map(([symbol, name]) => [name, symbol]));
-    assert.deepEqual(cli(project, ['deps', 'run', 'src']).calls, [symbolOf.helper]);
-    assert.deepEqual(cli(project, ['deps', 'helper', 'src']).usedBy.sort(), [symbolOf.Store, symbolOf.run].sort());
-    assert.deepEqual(cli(project, ['deps', 'Store', 'src']).usedBy, [symbolOf.Sun]);
+    let symbolOf = Object.fromEntries(
+      Object.entries(cli(project, ['skeleton', 'src']).L).map(([symbol, name]) => [name, symbol]),
+    );
+    for (let name of ['Store.save', 'Store.create', 'Sun.shine']) {
+      symbolOf[name] = cli(project, ['deps', name, 'src']).symbol;
+    }
+    for (let name of ['Store', 'Sun', 'run', 'helper', 'arrow', 'Store.save',
+      'Store.create', 'Sun.shine']) {
+      assert.equal(typeof symbolOf[name], 'string', name);
+      assert.ok(symbolOf[name], name);
+    }
+    assert.deepEqual(cli(project, ['deps', 'run', 'src']).calls,
+      [symbolOf.Store, symbolOf['Store.save'], symbolOf.helper]);
+    assert.deepEqual(cli(project, ['deps', 'helper', 'src']).usedBy.sort(),
+      [symbolOf['Store.save'], symbolOf.run, symbolOf.arrow].sort());
+    assert.deepEqual(cli(project, ['deps', 'Store', 'src']).usedBy.sort(),
+      [symbolOf['Sun.shine'], symbolOf['Store.create'], symbolOf.run].sort());
     assert.deepEqual(cli(project, ['deps', 'Sun', 'src']).usedBy, []);
   });
 });

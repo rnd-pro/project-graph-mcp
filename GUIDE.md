@@ -27,8 +27,8 @@ navigate({ action: "usages", symbol: "parseFile", path: "." });
 // Get dependencies of a legend symbol or full name from the skeleton of a path
 navigate({ action: "deps", symbol: "parseFile", path: "src/core" });
 
-// Trace the call chain for a function
-navigate({ action: "call_chain", symbol: "processData" });
+// Trace calls between two symbols from the same skeleton
+navigate({ action: "call_chain", from: "processData", to: "saveData", path: "." });
 
 // List sub-projects or modules
 navigate({ action: "sub_projects" });

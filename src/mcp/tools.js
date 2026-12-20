@@ -60,8 +60,41 @@ function legendRoot(path) {
   return path || activeGraph?.path || rememberedSkeletonRoot() || '.';
 }
 
-function legendName(graph, symbol) {
-  return Object.hasOwn(graph.reverseLegend, symbol) ? graph.reverseLegend[symbol] : Object.hasOwn(graph.legend, symbol) ? symbol : void 0;
+// A bare name is usable only when it identifies one definition.
+function resolveSymbol(graph, symbol) {
+  if (!symbol) return {};
+  if (Object.hasOwn(graph.reverseLegend, symbol)) return { symbol };
+  if (Object.hasOwn(graph.nodes, symbol) && graph.nodes[symbol].t === 'T') return { symbol };
+  let matches = Object.entries(graph.nodes).filter(([alias, node]) =>
+    node.t !== 'T' && (node.n === symbol || node.q === symbol));
+  if (matches.length === 1) return { symbol: matches[0][0] };
+  if (matches.length > 1) {
+    let candidates = matches.map(([alias, node]) => ({
+      symbol: alias, fullName: graph.reverseLegend[alias], file: node.f, line: node.l,
+    })).sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
+    return { error: `Ambiguous symbol: ${symbol}. Use a legend symbol.`, candidates };
+  }
+  if (Object.hasOwn(graph.legend, symbol)) return { symbol: graph.legend[symbol] };
+  let separator = symbol.lastIndexOf('.');
+  if (separator > 0) {
+    let owner = resolveSymbol(graph, symbol.slice(0, separator));
+    if (owner.error) return owner;
+    let member = symbol.slice(separator + 1);
+    let children = graph.nodes[owner.symbol]?.m || [];
+    let matches = children.filter(alias => alias === member || graph.nodes[alias]?.n === member);
+    if (matches.length === 1) return { symbol: matches[0] };
+  }
+  return { error: `Unknown symbol: ${symbol}. Run get_skeleton and use an L symbol.` };
+}
+
+// Classes expose the outgoing dependencies of their methods as a convenience view.
+function classCalls(graph, alias) {
+  let members = new Set([alias, ...(graph.nodes[alias]?.m || [])]);
+  let calls = new Set();
+  for (let [caller, kind, target] of graph.edges) {
+    if (kind === '→' && members.has(caller) && !members.has(target)) calls.add(target);
+  }
+  return [...calls];
 }
 
 // Fingerprint both membership and bytes. Editors and checkouts may restore timestamps.
@@ -80,7 +113,7 @@ function graphInputs(root) {
 function readCache(root, revision) {
   try {
     let entry = JSON.parse(c(graphCacheFile(root), 'utf8'));
-    if (entry.version === 2 && entry.graph && entry.path === root && entry.revision === revision) {
+    if (entry.version === 3 && entry.graph && entry.path === root && entry.revision === revision) {
       return entry;
     }
   } catch {
@@ -117,7 +150,7 @@ export async function getGraph(root) {
   }
   // Parse exactly the bytes that produced this revision, without a second filesystem walk.
   let graph = s(await e(root, { sources: inputs.files }));
-  activeGraph = { version: 2, path: root, revision: inputs.revision, graph };
+  activeGraph = { version: 3, path: root, revision: inputs.revision, graph };
   writeCache(activeGraph);
   return graph;
 }
@@ -133,8 +166,12 @@ export async function getSkeleton(root) {
   return o(graph, files);
 }
 
+/**
+ * @param {{path?: string, recentFiles?: string[], useGitDiff?: boolean}} e
+ * @returns {Promise<{focusFiles: string[], expanded: object, expandable: string[]}>}
+ */
 export async function getFocusZone(e = {}) {
-  const n = e.path || ".", r = await getGraph(n);
+  const root = e.path || ".", r = await getGraph(root);
   let s = e.recentFiles || [];
   if (e.useGitDiff) try {
     s = u("git diff --name-only HEAD~5", {
@@ -145,7 +182,9 @@ export async function getFocusZone(e = {}) {
   for (const e of s) {
     const n = c(e, "utf-8"), s = await t(n, e);
     for (const e of s.classes) {
-      const t = r.legend[e.name];
+      const t = Object.keys(r.nodes).find(symbol => r.nodes[symbol].t === 'C'
+        && r.nodes[symbol].n === e.name && r.nodes[symbol].l === e.line
+        && k(root, r.nodes[symbol].f) === k(e.file));
       t && r.nodes[t] && (o[t] = {
         ...r.nodes[t],
         methods: e.methods,
@@ -162,89 +201,85 @@ export async function getFocusZone(e = {}) {
   };
 }
 
-export async function expand(t, v) {
-  const n = legendRoot(v), r = await getGraph(n), [s, o] = t.split("."), i = legendName(r, s);
-  if (!i) return {
-    error: `Unknown symbol: ${t}. Run get_skeleton on your project first, then use symbols from the L (Legend) field.`
-  };
-  const a = await e(n), l = a.classes.find(e => e.name === i), f = a.functions.find(e => e.name === i);
-  if (!l && !f) return {
-    error: `Symbol not found: ${i}`
-  };
-  if (f && !o) return {
-    symbol: t,
-    fullName: i,
-    type: "function",
-    file: f.file,
-    line: f.line,
-    exported: f.exported,
-    calls: f.calls
-  };
-  if (o && l) {
-    const e = r.reverseLegend[o] || o, n = function(e, t) {
-      const n = new RegExp(`((?:\\/\\*\\*[\\s\\S]*?\\*\\/\\s*)?)(?:async\\s+)?${t}\\s*\\([^)]*\\)\\s*{`, "g").exec(e);
-      if (!n) return "";
-      const r = n.index;
-      let s = 0, o = n.index + n[0].length - 1;
-      for (;o < e.length; ) {
-        if ("{" === e[o]) s++; else if ("}" === e[o] && (s--, 0 === s)) return e.slice(r, o + 1);
-        o++;
-      }
-      return e.slice(r);
-    }(c(l.file, "utf-8"), e);
+/**
+ * @param {string} symbol
+ * @param {string} [path]
+ * @returns {Promise<object>}
+ */
+export async function expand(symbol, path) {
+  let root = legendRoot(path);
+  let graph = await getGraph(root);
+  let result = resolveSymbol(graph, symbol);
+  if (result.error) return result;
+  let alias = result.symbol;
+  let node = graph.nodes[alias];
+  if (!node) return { error: `Symbol not found: ${symbol}` };
+  let fullName = graph.reverseLegend[alias];
+  if (node.t === 'F') {
+    let output = {
+      symbol, fullName, type: 'function', file: node.f, line: node.l,
+      exported: node.e, calls: node.c || [],
+    };
+    if (node.b !== undefined && node.z !== undefined && node.q.includes('.')) {
+      output.code = c(p(root, node.f), 'utf8').slice(node.b, node.z);
+    }
+    return output;
+  }
+  if (node.t === 'C') {
+    let calls = new Set(node.c || []);
+    for (let member of node.m || []) {
+      for (let call of graph.nodes[member]?.c || []) calls.add(call);
+    }
     return {
-      symbol: t,
-      fullName: `${i}.${e}`,
-      file: l.file,
-      line: l.line,
-      code: n
+      symbol, fullName, file: node.f, line: node.l, extends: node.x,
+      methods: (node.m || []).map(member => graph.nodes[member]?.n || member),
+      properties: node.$ || [], calls: [...calls],
     };
   }
+  return { symbol, fullName, file: node.f, line: node.l };
+}
+
+/**
+ * @param {string} symbol
+ * @param {string} [path]
+ * @returns {Promise<object>}
+ */
+export async function deps(symbol, path) {
+  let graph = await getGraph(legendRoot(path));
+  let result = resolveSymbol(graph, symbol);
+  if (result.error) return result;
+  let alias = result.symbol;
+  let node = graph.nodes[alias];
+  if (!node) return { error: `Symbol not found: ${symbol}` };
+  let targets = new Set([alias, ...(node.m || [])]);
+  let usedBy = graph.edges.filter(edge => edge[1] !== 'F→' && targets.has(edge[2]))
+    .map(edge => edge[0]);
+  let outgoing = type => [...new Set(graph.edges
+    .filter(edge => edge[0] === alias && edge[1] === type).map(edge => edge[2]))];
   return {
-    symbol: t,
-    fullName: i,
-    file: l.file,
-    line: l.line,
-    extends: l.extends,
-    methods: l.methods,
-    properties: l.properties,
-    calls: l.calls
+    symbol: alias, fullName: graph.reverseLegend[alias] || alias, imports: node.i || [],
+    usedBy: [...new Set(usedBy)], calls: node.t === 'C' ? classCalls(graph, alias) : outgoing('→'),
+    files: outgoing('F→'),
+    elements: outgoing('E→'), web: node.w || graph.web?.[alias] || null,
   };
 }
 
-export async function deps(symbol, v) {
-  const t = legendRoot(v), n = await getGraph(t), e = Object.hasOwn(n.nodes, symbol) ? symbol : Object.hasOwn(n.legend, symbol) ? n.legend[symbol] : void 0, r = e && n.nodes[e];
-  if (!r) return {
-    error: `Unknown symbol: ${symbol}. Run get_skeleton on your project first, then use symbols from the L (Legend) field.`
-  };
-  const s = n.edges.filter(t => "F→" !== t[1] && (t[2] === e || t[2].startsWith(`${e}.`))).map(e => e[0]), o = n.edges.filter(t => t[0] === e && "→" === t[1]).map(e => e[2]), c = n.edges.filter(t => t[0] === e && "F→" === t[1]).map(e => e[2]), i = n.edges.filter(t => t[0] === e && "E→" === t[1]).map(e => e[2]);
-  return {
-    symbol: e,
-    fullName: n.reverseLegend[e] || e,
-    imports: r.i || [],
-    usedBy: [ ...new Set(s) ],
-    calls: [ ...new Set(o) ],
-    files: [ ...new Set(c) ],
-    elements: [ ...new Set(i) ],
-    web: r.w || n.web?.[e] || null
-  };
-}
-
-// A legend symbol resolves against the last skeleton graph, then against the graph of the
-// search scope, built without replacing the cached graph; a full name is used as is.
 async function usageName(symbol, scope) {
-  let skeletonRoot = activeGraph?.path || rememberedSkeletonRoot() || scope;
-  let roots = skeletonRoot === scope ? [skeletonRoot] : [skeletonRoot, scope];
+  let skeletonRoot = activeGraph?.path || rememberedSkeletonRoot();
+  let roots = [...new Set([skeletonRoot, JS_FILE.test(scope) ? null : scope].filter(Boolean))];
   for (const root of roots) {
     const graph = root === skeletonRoot ? await getGraph(root) : s(await e(root));
-    if (Object.hasOwn(graph.legend, symbol)) return symbol;
-    if (Object.hasOwn(graph.reverseLegend, symbol)) return graph.reverseLegend[symbol];
+    let alias = Object.hasOwn(graph.reverseLegend, symbol) ? symbol : graph.legend[symbol];
+    if (alias && graph.nodes[alias]) return graph.nodes[alias].n || symbol;
   }
-  return symbol;
+  return symbol.split('.').pop();
 }
 
-// JavaScript call sites come from the AST of every .js/.mjs/.cjs file in the scope, tests
-// included; other languages keep their parser's class and function calls.
+/**
+ * @param {string} symbol
+ * @param {string} [path]
+ * @returns {Promise<Array<{file: string, line: number, context: string}>>}
+ */
 export async function usages(symbol, path) {
   let scope = path || activeGraph?.path || '.';
   let name = await usageName(symbol, scope);
@@ -263,35 +298,37 @@ export async function usages(symbol, path) {
   return found;
 }
 
-export async function getCallChain(e = {}) {
-  const {from: t, to: n, path: r} = e;
-  if (!t || !n) return {
-    error: 'Both "from" and "to" parameters are required'
-  };
-  let s = r || activeGraph?.path || '.';
-  let o = await getGraph(s), c = o.legend[t] || t, i = o.legend[n] || n, a = {};
-  for (const [e, t, n] of o.edges) a[e] || (a[e] = []), a[e].push(n);
-  const l = [ {
-    current: c,
-    path: [ c ]
-  } ], f = new Set, u = new Set;
-  for (f.add(c); l.length > 0; ) {
-    const {current: e, path: t} = l.shift(), n = e.split(".")[0], r = e.split(".")[1];
-    if (e === i || n === i || r === i) return t.map(e => {
-      const t = e.split("."), n = o.reverseLegend[t[0]] || t[0];
-      return 2 === t.length ? `${n}.${o.reverseLegend[t[1]] || t[1]}` : n;
-    });
-    if (u.has(n)) continue;
-    u.add(n);
-    const s = a[n] || [];
-    for (const e of s) f.has(e) || (f.add(e), l.push({
-      current: e,
-      path: [ ...t, e ]
-    }));
+/**
+ * @param {{from?: string, to?: string, path?: string}} [options]
+ * @returns {Promise<string[] | {error: string, candidates?: object[]}>}
+ */
+export async function getCallChain(options = {}) {
+  let { from, to, path } = options;
+  if (!from || !to) return { error: 'Both "from" and "to" parameters are required' };
+  let graph = await getGraph(path || activeGraph?.path || '.');
+  let start = resolveSymbol(graph, from);
+  let end = resolveSymbol(graph, to);
+  if (start.error) return start;
+  if (end.error) return end;
+  let adjacency = new Map();
+  for (let [caller, kind, target] of graph.edges) {
+    if (kind !== '→') continue;
+    if (!adjacency.has(caller)) adjacency.set(caller, []);
+    adjacency.get(caller).push(target);
   }
-  return {
-    error: `No call path found from "${t}" to "${n}"`
-  };
+  let queue = [[start.symbol]];
+  let seen = new Set([start.symbol]);
+  for (let index = 0; index < queue.length; index++) {
+    let chain = queue[index];
+    let current = chain[chain.length - 1];
+    if (current === end.symbol) return chain.map(alias => graph.reverseLegend[alias] || alias);
+    for (let target of adjacency.get(current) || []) {
+      if (seen.has(target)) continue;
+      seen.add(target);
+      queue.push([...chain, target]);
+    }
+  }
+  return { error: `No call path found from "${from}" to "${to}"` };
 }
 
 /** @returns {void} */

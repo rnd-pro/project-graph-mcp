@@ -87,6 +87,18 @@ npx project-graph-mcp help                # All commands
 
 Legend symbols belong to one skeleton: `expand` and `deps` resolve them against the path given as their second argument (or `--root <dir>`), else against the last `skeleton` path of the workspace, so separate CLI processes work. Both also accept full names. The graph cache is kept in `PROJECT_GRAPH_CACHE_DIR` (default: a folder in the system temp directory), never in the scanned project.
 
+The skeleton's `L` legend lists classes and exported functions. Use `deps` with a qualified
+method name to obtain its symbol. Definition-specific commands and call chains return
+candidate symbols with file and line information for ambiguous names. `usages` searches
+references by name, including named import aliases, and reports their source locations.
+Call edges identify the nearest named caller and follow resolvable local or relative imports.
+A returned method or an unresolved reference does not create a call edge.
+`deps` on a class combines the outward calls of its methods and excludes calls within
+that class. Method symbols retain their individual callers and callees in call chains.
+Construction targets the class symbol. An explicit constructor is also inspectable as a
+method, and its calls appear in the class dependency view. `expand` on a class lists
+its methods and their recorded call expressions.
+
 Graph reads check file paths and contents before reusing a cached result, including after a restart. A scan uses the current root’s filters and skips nested symlinks. Component metadata comes only from templates and styles in that filtered tree. Import names declared in the source remain visible even when their targets are excluded.
 
 ### Web Dashboard
