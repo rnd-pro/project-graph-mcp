@@ -209,7 +209,7 @@ export const TOOLS = [ e.get_skeleton, e.get_focus_zone, e.get_ai_context, e.inv
       },
       path: {
         type: "string",
-        description: "Path to scan: the skeleton path whose legend symbols expand/deps resolve, the search scope of usages, the root for call_chain and sub_projects. Default: the last skeleton path, else the workspace root."
+        description: "Path to scan: the skeleton path whose legend symbols expand/deps resolve, the search scope of usages, the root for call_chain and sub_projects. Default: the last skeleton path, else the workspace root. A folder that holds several projects is refused with the path of one project to pass instead."
       }
     },
     required: [ "action" ]

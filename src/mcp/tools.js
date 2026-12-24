@@ -8,6 +8,8 @@ import {
   existsSync as l,
   unlinkSync as f,
   mkdirSync as b,
+  statSync as st,
+  readdirSync as rd,
 } from 'node:fs';
 
 import { execSync as u } from "child_process";
@@ -20,11 +22,101 @@ import { join as p, resolve as k, dirname as j } from "path";
 
 import { getWorkspaceRoot } from "../core/workspace.js";
 
+import { assertSingleProject, containerProjects } from "../core/project-container.js";
+
 import { findUsageSites } from "../core/usage-sites.js";
 
 let activeGraph = null;
 
+let pendingCacheNote = null;
+
 const JS_FILE = /\.[cm]?js$/;
+
+// Measured 2026-12-24, one process per case, get_skeleton, peak RSS of the process:
+// Agent Portal checkout, 17.1 MB source: entry 8.5 MB, peak 332 MB.
+// Dense synthetic single projects: 8.4 MB source, entry 11.2 MB, peak 338 MB; 16.8 MB, entry not stored (22.6 MB), peak 491 MB;
+// 25.2 MB, not stored (34.3 MB), peak 687 MB; 32.5 MB (31.0 MiB), not stored, peak 826 MB.
+// 33.6 MB (over the limit): refused before parsing, peak 75 MB.
+// sourceBytes 32 MiB: the largest dense case under the limit peaks at 826 MB, within the 1 GB target.
+// cacheEntryBytes 16 MiB: the checkout entry fits; dense code exceeds it from about 12 MB of source.
+// cacheDirBytes 64 MiB: holds about seven checkout-size entries.
+const GRAPH_LIMITS = Object.freeze({
+  sourceBytes: 32 * 1024 * 1024,
+  cacheEntryBytes: 16 * 1024 * 1024,
+  cacheDirBytes: 64 * 1024 * 1024,
+});
+
+const CACHE_ENTRY_NAME = /^[0-9a-f]{16}\.json$/;
+
+export class GraphLimitError extends Error {
+  /**
+   * @param {string} message
+   */
+  constructor(message) {
+    super(message);
+    this.name = 'GraphLimitError';
+  }
+}
+
+function graphLimitMessage(root, bytes) {
+  return `Project graph refused: ${root} has ${bytes} bytes of source, the limit is `
+    + `${GRAPH_LIMITS.sourceBytes} bytes. Ask for a subfolder of this project, for example one of its src or packages folders.`;
+}
+
+/**
+ * Lists the inputs with their sizes before any byte is read, and refuses an input over the limit.
+ * @param {string} root
+ * @returns {{ file: string, size: number }[]}
+ */
+function sourceEntries(root) {
+  let entries = [];
+  let total = 0;
+  for (let file of n(root, root, true)) {
+    let size = st(file).size;
+    total += size;
+    if (total > GRAPH_LIMITS.sourceBytes) throw new GraphLimitError(graphLimitMessage(root, total));
+    entries.push({ file, size });
+  }
+  return entries;
+}
+
+// Parses a folder without the cache, after the same source limit as getGraph.
+async function parseWithinLimit(root, raw = false) {
+  assertSingleProject(root);
+  sourceEntries(root);
+  let parsed = await e(root);
+  return raw ? parsed : s(parsed);
+}
+
+// The helper's cache files are named by hash only; other files in the shared cache folder are never touched.
+function evictCacheDir(keep) {
+  let dir = j(graphCacheFile(keep));
+  let entries;
+  let evicted = 0;
+  try {
+    entries = rd(dir).filter(name => CACHE_ENTRY_NAME.test(name)).map(name => {
+      let file = p(dir, name);
+      return { file, size: st(file).size, time: st(file).mtimeMs };
+    });
+  } catch {
+    return 0;
+  }
+  let total = entries.reduce((sum, entry) => sum + entry.size, 0);
+  let keepFile = graphCacheFile(keep);
+  entries.sort((a, b) => a.time - b.time);
+  for (let entry of entries) {
+    if (total <= GRAPH_LIMITS.cacheDirBytes) break;
+    if (entry.file === keepFile) continue;
+    try {
+      f(entry.file);
+      total -= entry.size;
+      evicted++;
+    } catch {
+      // A file that cannot be removed stays counted; the next write tries again.
+    }
+  }
+  return evicted;
+}
 
 function cacheFile(e, suffix) {
   return p(process.env.PROJECT_GRAPH_CACHE_DIR || p(x(), "project-graph-mcp-cache"), w("sha256").update(k(e)).digest("hex").slice(0, 16) + suffix);
@@ -50,7 +142,8 @@ function rememberSkeletonRoot(path) {
 function rememberedSkeletonRoot() {
   try {
     const saved = JSON.parse(c(cacheFile(getWorkspaceRoot(), ".skeleton-root.json"), "utf-8"));
-    return saved.workspace === k(getWorkspaceRoot()) && l(saved.path) ? saved.path : null;
+    if (saved.workspace !== k(getWorkspaceRoot()) || !l(saved.path)) return null;
+    return containerProjects(saved.path) ? null : saved.path;
   } catch {
     return null;
   }
@@ -102,7 +195,7 @@ function graphInputs(root) {
   let digest = w('sha256');
   let files = new Map();
   // A failed read cannot authorize a cache hit or a partial replacement.
-  for (let file of n(root, root, true)) {
+  for (let { file } of sourceEntries(root)) {
     let data = c(file);
     digest.update(JSON.stringify([file, data.length])).update(data);
     files.set(k(file), data);
@@ -112,6 +205,7 @@ function graphInputs(root) {
 
 function readCache(root, revision) {
   try {
+    if (st(graphCacheFile(root)).size > GRAPH_LIMITS.cacheEntryBytes) return null;
     let entry = JSON.parse(c(graphCacheFile(root), 'utf8'));
     if (entry.version === 3 && entry.graph && entry.path === root && entry.revision === revision) {
       return entry;
@@ -124,12 +218,34 @@ function readCache(root, revision) {
 
 function writeCache(entry) {
   let file = graphCacheFile(entry.path);
+  let text = JSON.stringify(entry);
+  let bytes = Buffer.byteLength(text, 'utf8');
+  if (bytes > GRAPH_LIMITS.cacheEntryBytes) {
+    return { stored: false, reason: 'entry-limit', bytes, limit: GRAPH_LIMITS.cacheEntryBytes };
+  }
   try {
     b(j(file), { recursive: true });
-    a(file, JSON.stringify(entry), 'utf8');
+    a(file, text, 'utf8');
   } catch {
     // A read-only cache directory must not prevent an in-memory analysis.
+    return { stored: false, reason: 'unwritable' };
   }
+  let evicted = evictCacheDir(entry.path);
+  return { stored: true, evicted, limit: GRAPH_LIMITS.cacheDirBytes };
+}
+
+// The note describes one build of the graph. It is handed to the first object answer after that build, once.
+function cacheNoteFor(cache) {
+  if (!cache) return null;
+  if (!cache.stored && cache.reason === 'entry-limit') {
+    return `Graph not cached: its cache entry is ${cache.bytes} bytes, over the entry limit of ${cache.limit} bytes; `
+      + 'it is kept in memory only.';
+  }
+  if (!cache.stored) return `Graph not cached (${cache.reason}); it is kept in memory only.`;
+  if (cache.evicted > 0) {
+    return `Cache folder limit of ${cache.limit} bytes reached: ${cache.evicted} older cached graph(s) removed.`;
+  }
+  return null;
 }
 
 /**
@@ -137,6 +253,7 @@ function writeCache(entry) {
  * @returns {Promise<ReturnType<typeof s>>}
  */
 export async function getGraph(root) {
+  assertSingleProject(root);
   let inputs = graphInputs(root);
   if (activeGraph?.path === root && activeGraph.revision === inputs.revision) {
     return activeGraph.graph;
@@ -151,7 +268,10 @@ export async function getGraph(root) {
   // Parse exactly the bytes that produced this revision, without a second filesystem walk.
   let graph = s(await e(root, { sources: inputs.files }));
   activeGraph = { version: 3, path: root, revision: inputs.revision, graph };
-  writeCache(activeGraph);
+  let stored = writeCache(activeGraph);
+  let note = cacheNoteFor(stored);
+  if (stored.stored) pendingCacheNote = note;
+  else activeGraph.uncachedNote = note;
   return graph;
 }
 
@@ -163,7 +283,19 @@ export async function getSkeleton(root) {
   let graph = await getGraph(root);
   let files = r(root);
   rememberSkeletonRoot(root);
-  return o(graph, files);
+  return withCacheNote(o(graph, files));
+}
+
+// The graph-not-cached note stays on object answers while that graph is in memory.
+// The cache-folder eviction note is an event: it goes to the next object answer once.
+// Arrays cannot carry a note, so an event note waits for the next object answer.
+function withCacheNote(answer) {
+  let notes = [activeGraph?.uncachedNote, pendingCacheNote].filter(Boolean);
+  if (notes.length && answer && typeof answer === 'object' && !Array.isArray(answer)) {
+    pendingCacheNote = null;
+    answer.cacheNote = notes.join(' ');
+  }
+  return answer;
 }
 
 /**
@@ -194,11 +326,11 @@ export async function getFocusZone(e = {}) {
       });
     }
   }
-  return {
+  return withCacheNote({
     focusFiles: s,
     expanded: o,
     expandable: Object.keys(r.nodes).filter(e => !o[e])
-  };
+  });
 }
 
 /**
@@ -209,6 +341,10 @@ export async function getFocusZone(e = {}) {
 export async function expand(symbol, path) {
   let root = legendRoot(path);
   let graph = await getGraph(root);
+  return withCacheNote(expandNode(root, graph, symbol));
+}
+
+function expandNode(root, graph, symbol) {
   let result = resolveSymbol(graph, symbol);
   if (result.error) return result;
   let alias = result.symbol;
@@ -246,6 +382,10 @@ export async function expand(symbol, path) {
  */
 export async function deps(symbol, path) {
   let graph = await getGraph(legendRoot(path));
+  return withCacheNote(depsNode(graph, symbol));
+}
+
+function depsNode(graph, symbol) {
   let result = resolveSymbol(graph, symbol);
   if (result.error) return result;
   let alias = result.symbol;
@@ -264,11 +404,18 @@ export async function deps(symbol, path) {
   };
 }
 
-async function usageName(symbol, scope) {
+async function usageName(symbol, scope, explicit) {
   let skeletonRoot = activeGraph?.path || rememberedSkeletonRoot();
   let roots = [...new Set([skeletonRoot, JS_FILE.test(scope) ? null : scope].filter(Boolean))];
   for (const root of roots) {
-    const graph = root === skeletonRoot ? await getGraph(root) : s(await e(root));
+    let graph;
+    try {
+      graph = root === skeletonRoot ? await getGraph(root) : await parseWithinLimit(root);
+    } catch (error) {
+      let skippable = explicit && root === skeletonRoot && root !== scope && error instanceof GraphLimitError;
+      if (!skippable) throw error;
+      continue;
+    }
     let alias = Object.hasOwn(graph.reverseLegend, symbol) ? symbol : graph.legend[symbol];
     if (alias && graph.nodes[alias]) return graph.nodes[alias].n || symbol;
   }
@@ -282,10 +429,11 @@ async function usageName(symbol, scope) {
  */
 export async function usages(symbol, path) {
   let scope = path || activeGraph?.path || '.';
-  let name = await usageName(symbol, scope);
+  assertSingleProject(scope);
+  let name = await usageName(symbol, scope, Boolean(path));
   let found = findUsageSites(scope, name);
   if (!JS_FILE.test(scope) && n(scope).some(file => !JS_FILE.test(file))) {
-    const parsed = await e(scope);
+    const parsed = await parseWithinLimit(scope, true);
     for (const item of [ ...parsed.classes, ...parsed.functions ]) {
       if (JS_FILE.test(item.file) || !item.calls?.some(call => call === name || call.endsWith(`.${name}`))) continue;
       found.push({

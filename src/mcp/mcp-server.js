@@ -40,6 +40,8 @@ import graphMetadata from './graph-metadata.js';
 
 import { setRoots as q, resolvePath as A } from "../core/workspace.js";
 
+import { assertSingleProject } from "../core/project-container.js";
+
 import { getDBSchema as N, getTableUsage as L, getDBDeadTables as M } from "../analysis/db-analysis.js";
 
 import { compressFile as B, editCompressed as z } from "../compact/compress.js";
@@ -47,6 +49,12 @@ import { compressFile as B, editCompressed as z } from "../compact/compress.js";
 import { getProjectDocs as G, generateContextFiles as V, checkStaleness as W } from "../compact/doc-dialect.js";
 
 import { getGraph as Q } from "./tools.js";
+
+function guardFolder(requested) {
+  let folder = A(requested);
+  assertSingleProject(folder);
+  return folder;
+}
 
 import { parseProject as Y, discoverSubProjects as H } from "../core/parser.js";
 
@@ -93,10 +101,10 @@ const me = {
   invalidate_cache: () => (p(), {
     success: !0
   }),
-  get_pending_tests: e => m(A(e.path)),
+  get_pending_tests: e => m(guardFolder(e.path)),
   mark_test_passed: e => _(e.testId),
   mark_test_failed: e => g(e.testId, e.reason),
-  get_test_summary: e => h(A(e.path)),
+  get_test_summary: e => h(guardFolder(e.path)),
   reset_test_state: () => f(),
   get_filters: () => y(),
   set_filters: e => x(e),
@@ -117,49 +125,49 @@ const me = {
     }
   },
   get_agent_instructions: () => b(),
-  get_undocumented: e => k(A(e.path), e.level || "tests"),
-  get_dead_code: e => S(A(e.path)),
-  generate_jsdoc: e => e.name ? R(A(e.path), e.name) : $(A(e.path)),
-  get_similar_functions: e => F(A(e.path), {
+  get_undocumented: e => k(guardFolder(e.path), e.level || "tests"),
+  get_dead_code: e => S(guardFolder(e.path)),
+  generate_jsdoc: e => e.name ? R(guardFolder(e.path), e.name) : $(A(e.path)),
+  get_similar_functions: e => F(guardFolder(e.path), {
     threshold: e.threshold
   }),
-  get_complexity: e => E(A(e.path), {
+  get_complexity: e => E(guardFolder(e.path), {
     minComplexity: e.minComplexity,
     onlyProblematic: e.onlyProblematic
   }),
-  get_large_files: e => C(A(e.path), {
+  get_large_files: e => C(guardFolder(e.path), {
     onlyProblematic: e.onlyProblematic
   }),
-  get_outdated_patterns: e => T(A(e.path), {
+  get_outdated_patterns: e => T(guardFolder(e.path), {
     codeOnly: e.codeOnly,
     depsOnly: e.depsOnly
   }),
-  get_full_analysis: e => U(A(e.path), {
+  get_full_analysis: e => U(guardFolder(e.path), {
     includeItems: e.includeItems
   }),
   get_custom_rules: () => P(),
   set_custom_rule: e => O(e.ruleSet, e.rule),
-  check_custom_rules: e => I(A(e.path), {
+  check_custom_rules: e => I(guardFolder(e.path), {
     ruleSet: e.ruleSet,
     severity: e.severity
   }),
   get_framework_reference: e => J({
     framework: e.framework,
-    path: e.path ? A(e.path) : void 0
+    path: e.path ? guardFolder(e.path) : void 0
   }),
   graph_metadata: e => graphMetadata({
     ...e,
-    path: e.path ? A(e.path) : e.path
+    path: e.path ? guardFolder(e.path) : e.path
   }),
-  get_db_schema: e => N(A(e.path)),
-  get_table_usage: e => L(A(e.path), e.table),
-  get_db_dead_tables: e => M(A(e.path)),
+  get_db_schema: e => N(guardFolder(e.path)),
+  get_table_usage: e => L(guardFolder(e.path), e.table),
+  get_db_dead_tables: e => M(guardFolder(e.path)),
   get_compressed_file: e => B(A(e.path), {
     beautify: e.beautify,
     legend: e.legend
   }),
   get_project_docs: async e => {
-    const t = A(e.path), s = await Q(t), o = G(s, t, {
+    const t = guardFolder(e.path), s = await Q(t), o = G(s, t, {
       file: e.file
     });
     try {
@@ -176,18 +184,18 @@ const me = {
     }
   },
   generate_context_docs: async e => {
-    const t = A(e.path), s = await Q(t), o = await Y(t);
+    const t = guardFolder(e.path), s = await Q(t), o = await Y(t);
     return V(s, t, o, {
       overwrite: e.overwrite,
       scope: e.scope
     });
   },
   check_stale_docs: async e => {
-    const t = A(e.path), s = await Y(t);
+    const t = guardFolder(e.path), s = await Y(t);
     return W(t, s);
   },
   get_ai_context: async e => {
-    const t = A(e.path), s = await Z(t, {
+    const t = guardFolder(e.path), s = await Z(t, {
       includeFiles: e.includeFiles,
       includeDocs: e.includeDocs,
       includeSkeleton: e.includeSkeleton
@@ -198,20 +206,20 @@ const me = {
     } catch {}
     return s;
   },
-  check_jsdoc_consistency: e => K(A(e.path)),
-  check_types: async e => X(A(e.path), {
+  check_jsdoc_consistency: e => K(guardFolder(e.path)),
+  check_types: async e => X(guardFolder(e.path), {
     files: e.files,
     maxDiagnostics: e.maxDiagnostics
   }),
   discover_sub_projects: e => H(A(e.path)),
-  get_analysis_summary: e => D(A(e.path)),
-  compact_project: e => ee(A(e.path), {
+  get_analysis_summary: e => D(guardFolder(e.path)),
+  compact_project: e => ee(guardFolder(e.path), {
     dryRun: e.dryRun || !1
   }),
-  beautify_project: e => te(A(e.path), {
+  beautify_project: e => te(guardFolder(e.path), {
     dryRun: e.dryRun || !1
   }),
-  validate_ctx_contracts: e => re(A(e.path), {
+  validate_ctx_contracts: e => re(guardFolder(e.path), {
     strict: e.strict || !1
   }),
   edit_compressed: e => z(A(e.path), e.symbol, e.code, {
@@ -239,10 +247,10 @@ const me = {
     const c = t.join(o, n, r), d = t.join(o, ".context", n, r);
     return pe(c) ? i = le(c, "utf-8") : pe(d) && (i = le(d, "utf-8")), se(s, i);
   },
-  expand_project: e => oe(A(e.path), {
+  expand_project: e => oe(guardFolder(e.path), {
     dryRun: e.dryRun || !1
   }),
-  validate_pipeline: e => ae(A(e.path), {
+  validate_pipeline: e => ae(guardFolder(e.path), {
     strict: e.strict || !1,
     fix: e.fix || !1
   })
