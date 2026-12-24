@@ -111,7 +111,7 @@ e("graph cache location", () => {
     await graph.getSkeleton(root);
     write('later');
     for (let reader of [await load(), graph]) {
-      let updated = await reader.getSkeleton(root);
+      let updated = await reader.getSkeleton(root, ['imports']);
       o.deepStrictEqual(Object.values(updated.L), ['later']);
       o.deepStrictEqual(updated.I['index.js'], ['./later.js']);
     }
@@ -127,7 +127,7 @@ e("graph cache location", () => {
       `import style from './Panel.css.js';`,
       'export class Panel extends Symbiote { render() { return template; } }',
     ].join('\n'));
-    let panel = async () => Object.values((await graph.getSkeleton(root)).W)[0];
+    let panel = async () => Object.values((await graph.getSkeleton(root, ['web'])).W)[0];
     o.ok(!(await panel()).template);
     for (let name of ['header', 'footer']) {
       w(template, `export default '<section ref="${name}"></section>';`);
@@ -175,7 +175,7 @@ e("graph cache location", () => {
       'export class Panel extends Symbiote { render() { return template; } }',
     ].join('\n'));
     for (let reader of [await load(), await load()]) {
-      let result = await reader.getSkeleton(root);
+      let result = await reader.getSkeleton(root, ['web']);
       let [panel] = Object.values(result.W);
       o.ok(panel);
       o.ok(!panel.template && !panel.style);

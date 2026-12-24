@@ -85,7 +85,7 @@ try {
 } catch {}
 
 const me = {
-  get_skeleton: e => n(A(e.path)),
+  get_skeleton: e => n(A(e.path), e.include),
   get_focus_zone: e => i({
     ...e,
     path: A(e.path)

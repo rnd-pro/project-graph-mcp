@@ -288,7 +288,7 @@ export function buildGraph(project) {
  * @param {string[] | null} [s]
  * @returns {object}
  */
-export function createSkeleton(e, s = null) {
+export function createSkeleton(e, s = null, include = { imports: true, web: true }) {
   const t = {}, o = {};
   for (const [s, n] of Object.entries(e.legend)) {
     const c = e.nodes[n];
@@ -342,7 +342,7 @@ export function createSkeleton(e, s = null) {
       l.a = e;
     }
   }
-  const _fi = e.fileImports || {};
+  const _fi = include.imports ? e.fileImports || {} : {};
   if (Object.keys(_fi).length > 0) {
     const _I = {};
     for (const [_file, _sources] of Object.entries(_fi)) {
@@ -351,6 +351,6 @@ export function createSkeleton(e, s = null) {
     }
     if (Object.keys(_I).length > 0) l.I = _I;
   }
-  if (Object.keys(e.web || {}).length > 0) l.W = e.web;
+  if (include.web && Object.keys(e.web || {}).length > 0) l.W = e.web;
   return l;
 }

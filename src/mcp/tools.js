@@ -379,15 +379,42 @@ function scheduleGraphRelease() {
   graphIdleTimer.unref();
 }
 
+export const SKELETON_INCLUDE_FIELDS = {
+  imports: 'I',
+  web: 'W',
+};
+
 /**
+ * The structure answer carries no file imports (I) and no web component data (W) unless asked for.
+ *
  * @param {string} root
+ * @param {string[]} [include] any of "imports", "web"
  * @returns {Promise<ReturnType<typeof o>>}
  */
-export async function getSkeleton(root) {
+export async function getSkeleton(root, include = []) {
+  let wanted = normalizeSkeletonInclude(include);
   let graph = await getGraph(root);
   let files = r(root);
   rememberSkeletonRoot(root);
-  return withCacheNote(o(graph, files));
+  let answer = o(graph, files, { imports: wanted.has('imports'), web: wanted.has('web') });
+  return withCacheNote(answer);
+}
+
+/**
+ * @param {unknown} include
+ * @returns {Set<string>}
+ */
+function normalizeSkeletonInclude(include) {
+  if (include === undefined || include === null) return new Set();
+  if (!Array.isArray(include)) {
+    throw new Error(`include must be an array. Supported: ${Object.keys(SKELETON_INCLUDE_FIELDS).join(', ')}`);
+  }
+  let supported = Object.keys(SKELETON_INCLUDE_FIELDS);
+  let unknown = include.filter(name => !supported.includes(name));
+  if (unknown.length) {
+    throw new Error(`Unknown include "${unknown.join('", "')}". Supported: ${supported.join(', ')}`);
+  }
+  return new Set(include);
 }
 
 // The graph-not-cached note stays on object answers while that graph is in memory.
