@@ -5,7 +5,7 @@ You have access to **Project Graph MCP** — a suite of code analysis and projec
 ## 🧭 Navigation & Understanding
 | Tool | Purpose |
 |------|---------|
-| `get_skeleton` | Get compact code structure (classes, functions, exports) |
+| `get_skeleton` | Get compact code structure (classes, functions, exports) of one project; `include: ["imports", "web"]` adds file imports and web component data |
 | `expand` | Deep dive into a class or function |
 | `get_focus_zone` | Get enriched context for recently modified files |
 | `get_call_chain` | Find shortest path between two symbols |
@@ -73,7 +73,7 @@ The graph automatically detects SQL queries in your code:
 ## 🧠 AI Context Layer
 | Tool | Purpose |
 |------|---------|
-| `get_ai_context` | **Boot**: skeleton + docs + compressed files in one call |
+| `get_ai_context` | **Boot**: skeleton (without file imports and web component data) + docs + compressed files in one call |
 | `get_compressed_file` | Terser-minified source with export legend |
 | `get_project_docs` | Doc Dialect documentation (auto + manual .context/) |
 | `generate_context_docs` | Generate .context/ templates from AST (batch concurrent) |

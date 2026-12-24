@@ -1,13 +1,18 @@
 const e = {
   get_skeleton: {
     name: "get_skeleton",
-    description: "Get compact minified project overview (10-50x smaller than source). Returns legend, stats, node summaries, file imports, and W web component summaries when present.",
+    description: "Get compact project overview (10-50x smaller than source). Returns legend, stats, node summaries and file tree. File imports (I) and web component data (W) are returned only when requested with include: [\"imports\"] and/or [\"web\"].",
     inputSchema: {
       type: "object",
       properties: {
         path: {
           type: "string",
           description: 'Path to scan (e.g., "src/components")'
+        },
+        include: {
+          type: "array",
+          items: { type: "string", enum: ["imports", "web"] },
+          description: "Optional detail: \"imports\" adds file imports (I), \"web\" adds web component data (W). Unknown values are refused."
         }
       },
       required: [ "path" ]
@@ -38,7 +43,7 @@ const e = {
   },
   get_ai_context: {
     name: "get_ai_context",
-    description: "Boot AI agent context. Two modes:\n1. Default: returns skeleton + docs (2-3k tokens) for structure overview.\n2. includeFiles: ['*']: returns ALL compressed source code without skeleton/docs (pure code dump). Filters vendored files via .contextignore (auto-created on first call).\nCall FIRST when starting work. Use ['*'] for small/medium projects that fit in context.",
+    description: "Boot AI agent context. Two modes:\n1. Default: returns compact skeleton + docs (2-3k tokens) for structure overview. File imports and web data are not included; call get_skeleton with include: ['imports'] or ['web'] for them.\n2. includeFiles: ['*']: returns ALL compressed source code without skeleton/docs (pure code dump). Filters vendored files via .contextignore (auto-created on first call).\nCall FIRST when starting work. Use ['*'] for small/medium projects that fit in context.",
     inputSchema: {
       type: "object",
       properties: {
@@ -209,7 +214,7 @@ export const TOOLS = [ e.get_skeleton, e.get_focus_zone, e.get_ai_context, e.inv
       },
       path: {
         type: "string",
-        description: "Path to scan: the skeleton path whose legend symbols expand/deps resolve, the search scope of usages, the root for call_chain and sub_projects. Default: the last skeleton path, else the workspace root."
+        description: "Path to scan: the skeleton path whose legend symbols expand/deps resolve, the search scope of usages, the root for call_chain and sub_projects. Default: the last skeleton path, else the workspace root. A folder that holds several projects is refused with the path of one project to pass instead."
       }
     },
     required: [ "action" ]

@@ -96,7 +96,7 @@ export const CLI_HANDLERS = {
   skeleton: {
     requiresArg: !0,
     argError: "Path required: skeleton <path>",
-    handler: async e => r(q(e[0]))
+    handler: async e => r(q(e[0]), (e.find(x => x.startsWith("--include=")) || "").split("=")[1]?.split(",").filter(Boolean)),
   },
   expand: {
     requiresArg: !0,

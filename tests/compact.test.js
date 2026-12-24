@@ -6,6 +6,8 @@ import { mkdirSync as r, writeFileSync as c, readFileSync as a, rmSync as i, exi
 
 import { join as d } from "path";
 
+import { execFileSync } from "node:child_process";
+
 import { compactProject as l, expandProject as f } from "../src/compact/compact.js";
 
 import { editCompressed as m } from "../src/compact/compress.js";
@@ -24,6 +26,10 @@ t("Compact Code Mode", () => {
   e(() => {
     r(E, {
       recursive: !0
+    });
+    // The style checks list files with git; an own repository keeps them independent of the surrounding folder.
+    execFileSync("git", [ "init", "-q" ], {
+      cwd: E
     });
   }), n(() => {
     i(E, {

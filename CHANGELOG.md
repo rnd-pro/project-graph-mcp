@@ -11,6 +11,11 @@ All notable changes to this project will be documented in this file.
 - `deadcode` counts imports from tests, `.mjs`/`.cjs` files, namespace imports, re-exports and dynamic imports of a literal path.
 
 ### Changed
+- **Changed default: compact skeleton.** `get_skeleton`, the `skeleton` CLI command and the skeleton in `get_ai_context` no longer return file imports (`I`) and web component data (`W`). For the previous output call `get_skeleton({ path, include: ["imports", "web"] })` or `skeleton <path> --include=imports,web`; name only one of them to get only that field. Any other `include` value is refused. `get_ai_context` has no `include` argument: call `get_skeleton` for these fields.
+- **Changed default: one project per graph.** A folder that holds several projects and is neither inside a git checkout nor has its own manifest (`package.json`, `pyproject.toml`, `go.mod` or `Cargo.toml`) is refused by the tools that scan a folder. Pass the path of one project instead; the refusal suggests one.
+- **New limit: 32 MiB of source per graph.** A larger folder is refused before it is parsed. Pass a subfolder, for example `src` or one package.
+- Graph cache limits: an entry over 16 MiB is not written and its graph stays in memory only; when the cache folder exceeds 64 MiB, the oldest graph entries are removed. Object answers report both in `cacheNote`. Entries of older versions are rebuilt.
+- A graph is released from memory after two minutes without a query; the next query reloads it from the cache or builds it again.
 - Public Agent Portal integration docs now describe `mcp-agent-portal` as the unified orchestration gateway and `agent-pool-mcp` as Agent Portal's internal execution runtime.
 - MCP hints that previously recommended raw `delegate_task` now direct users to route delegated work through Agent Portal orchestration.
 
