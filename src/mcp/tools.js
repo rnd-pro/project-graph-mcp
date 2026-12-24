@@ -10,6 +10,9 @@ import {
   mkdirSync as b,
   statSync as st,
   readdirSync as rd,
+  openSync,
+  readSync,
+  closeSync,
 } from 'node:fs';
 
 import { execSync as u } from "child_process";
@@ -27,6 +30,14 @@ import { assertSingleProject, containerProjects } from "../core/project-containe
 import { findUsageSites } from "../core/usage-sites.js";
 
 let activeGraph = null;
+
+// The path of the last graph outlives its release, so path-based calls keep resolving the same root.
+let graphPath = null;
+
+// The note of an uncached graph outlives an idle release, so the next answer for the same root still carries it.
+let graphNote = null;
+
+let graphIdleTimer = null;
 
 let pendingCacheNote = null;
 
@@ -47,6 +58,13 @@ const GRAPH_LIMITS = Object.freeze({
 });
 
 const CACHE_ENTRY_NAME = /^[0-9a-f]{16}\.json$/;
+
+// Version 4 stores the graph without reverseLegend and web, which readCache rebuilds. Older entries are rebuilt.
+const CACHE_VERSION = 4;
+
+// A query burst rarely spans two minutes. Released heap is rebuilt from the valid disk cache
+// in about 0.2 s for a 17 MB project, so a longer hold only keeps tens of megabytes resident.
+const GRAPH_IDLE_RELEASE_MS = 2 * 60 * 1000;
 
 export class GraphLimitError extends Error {
   /**
@@ -150,7 +168,7 @@ function rememberedSkeletonRoot() {
 }
 
 function legendRoot(path) {
-  return path || activeGraph?.path || rememberedSkeletonRoot() || '.';
+  return path || graphPath || rememberedSkeletonRoot() || '.';
 }
 
 // A bare name is usable only when it identifies one definition.
@@ -190,24 +208,70 @@ function classCalls(graph, alias) {
   return [...calls];
 }
 
+const HASH_CHUNK_BYTES = 64 * 1024;
+
 // Fingerprint both membership and bytes. Editors and checkouts may restore timestamps.
+// A file is streamed through a fixed chunk, so a cache hit never holds a whole source file.
+function fileDigest(file, chunk) {
+  let digest = w('sha256');
+  let length = 0;
+  let fd = openSync(file, 'r');
+  try {
+    for (let read = readSync(fd, chunk, 0, chunk.length, null); read > 0; read = readSync(fd, chunk, 0, chunk.length, null)) {
+      digest.update(chunk.subarray(0, read));
+      length += read;
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return { length, hash: digest.digest('hex') };
+}
+
+function graphRevision(root) {
+  let digest = w('sha256');
+  let chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+  for (let { file } of sourceEntries(root)) {
+    let { length, hash } = fileDigest(file, chunk);
+    digest.update(JSON.stringify([file, length, hash]));
+  }
+  return digest.digest('hex');
+}
+
+// The revision describes exactly the bytes returned here, so a file changed meanwhile is simply a new revision.
 function graphInputs(root) {
   let digest = w('sha256');
   let files = new Map();
   // A failed read cannot authorize a cache hit or a partial replacement.
   for (let { file } of sourceEntries(root)) {
     let data = c(file);
-    digest.update(JSON.stringify([file, data.length])).update(data);
+    digest.update(JSON.stringify([file, data.length, w('sha256').update(data).digest('hex')]));
     files.set(k(file), data);
   }
   return { revision: digest.digest('hex'), files };
 }
 
-function readCache(root, revision) {
+// reverseLegend mirrors legend and web repeats node.w, so the entry keeps neither; readCache rebuilds both.
+function storedEntry(entry) {
+  let graph = { ...entry.graph };
+  delete graph.reverseLegend;
+  delete graph.web;
+  return { ...entry, graph };
+}
+
+function restoreGraph(graph) {
+  graph.reverseLegend = Object.create(null);
+  for (let [name, symbol] of Object.entries(graph.legend)) graph.reverseLegend[symbol] = name;
+  graph.web = {};
+  for (let [symbol, node] of Object.entries(graph.nodes)) if (node.w) graph.web[symbol] = node.w;
+  return graph;
+}
+
+function readCache(root) {
   try {
     if (st(graphCacheFile(root)).size > GRAPH_LIMITS.cacheEntryBytes) return null;
     let entry = JSON.parse(c(graphCacheFile(root), 'utf8'));
-    if (entry.version === 3 && entry.graph && entry.path === root && entry.revision === revision) {
+    if (entry.version === CACHE_VERSION && entry.graph && entry.path === root) {
+      entry.graph = restoreGraph(entry.graph);
       return entry;
     }
   } catch {
@@ -218,7 +282,7 @@ function readCache(root, revision) {
 
 function writeCache(entry) {
   let file = graphCacheFile(entry.path);
-  let text = JSON.stringify(entry);
+  let text = JSON.stringify(storedEntry(entry));
   let bytes = Buffer.byteLength(text, 'utf8');
   if (bytes > GRAPH_LIMITS.cacheEntryBytes) {
     return { stored: false, reason: 'entry-limit', bytes, limit: GRAPH_LIMITS.cacheEntryBytes };
@@ -254,25 +318,65 @@ function cacheNoteFor(cache) {
  */
 export async function getGraph(root) {
   assertSingleProject(root);
-  let inputs = graphInputs(root);
-  if (activeGraph?.path === root && activeGraph.revision === inputs.revision) {
-    return activeGraph.graph;
-  }
-  if (activeGraph?.path !== root) {
-    let entry = readCache(root, inputs.revision);
-    if (entry) {
-      activeGraph = entry;
-      return entry.graph;
+  let held = activeGraph?.path === root ? activeGraph : null;
+  let entry = currentEntry(root, held);
+  if (entry) {
+    if (held) {
+      scheduleGraphRelease();
+    } else {
+      graphNote = null;
+      holdGraph(entry);
     }
+    return entry.graph;
   }
-  // Parse exactly the bytes that produced this revision, without a second filesystem walk.
+  // Without a usable entry there is nothing to compare with, so the first walk is skipped.
+  // The stored revision is computed from the bytes that are parsed, in graphInputs.
+  return buildGraph(root);
+}
+
+// The held or cached entry answers only while its revision matches the current bytes of the root.
+function currentEntry(root, held) {
+  let entry = held ?? readCache(root);
+  if (!entry || entry.revision !== graphRevision(root)) return null;
+  return entry;
+}
+
+// A scope with a valid cache entry reuses its graph; otherwise it is parsed. Neither holds nor writes a graph.
+async function scopeGraph(root) {
+  assertSingleProject(root);
+  let entry = currentEntry(root, null);
+  return entry ? entry.graph : parseWithinLimit(root);
+}
+
+async function buildGraph(root) {
+  let inputs = graphInputs(root);
   let graph = s(await e(root, { sources: inputs.files }));
-  activeGraph = { version: 3, path: root, revision: inputs.revision, graph };
+  holdGraph({ version: CACHE_VERSION, path: root, revision: inputs.revision, graph });
   let stored = writeCache(activeGraph);
   let note = cacheNoteFor(stored);
-  if (stored.stored) pendingCacheNote = note;
-  else activeGraph.uncachedNote = note;
+  if (stored.stored) {
+    graphNote = null;
+    pendingCacheNote = note;
+  } else {
+    graphNote = note;
+  }
   return graph;
+}
+
+function holdGraph(entry) {
+  activeGraph = entry;
+  graphPath = entry.path;
+  scheduleGraphRelease();
+}
+
+// The timer is unreferenced so an idle helper can still exit; a running query keeps its own graph reference.
+function scheduleGraphRelease() {
+  clearTimeout(graphIdleTimer);
+  graphIdleTimer = setTimeout(() => {
+    activeGraph = null;
+    graphIdleTimer = null;
+  }, GRAPH_IDLE_RELEASE_MS);
+  graphIdleTimer.unref();
 }
 
 /**
@@ -290,7 +394,7 @@ export async function getSkeleton(root) {
 // The cache-folder eviction note is an event: it goes to the next object answer once.
 // Arrays cannot carry a note, so an event note waits for the next object answer.
 function withCacheNote(answer) {
-  let notes = [activeGraph?.uncachedNote, pendingCacheNote].filter(Boolean);
+  let notes = [graphNote, pendingCacheNote].filter(Boolean);
   if (notes.length && answer && typeof answer === 'object' && !Array.isArray(answer)) {
     pendingCacheNote = null;
     answer.cacheNote = notes.join(' ');
@@ -405,12 +509,12 @@ function depsNode(graph, symbol) {
 }
 
 async function usageName(symbol, scope, explicit) {
-  let skeletonRoot = activeGraph?.path || rememberedSkeletonRoot();
+  let skeletonRoot = graphPath || rememberedSkeletonRoot();
   let roots = [...new Set([skeletonRoot, JS_FILE.test(scope) ? null : scope].filter(Boolean))];
   for (const root of roots) {
     let graph;
     try {
-      graph = root === skeletonRoot ? await getGraph(root) : await parseWithinLimit(root);
+      graph = root === skeletonRoot ? await getGraph(root) : await scopeGraph(root);
     } catch (error) {
       let skippable = explicit && root === skeletonRoot && root !== scope && error instanceof GraphLimitError;
       if (!skippable) throw error;
@@ -428,7 +532,7 @@ async function usageName(symbol, scope, explicit) {
  * @returns {Promise<Array<{file: string, line: number, context: string}>>}
  */
 export async function usages(symbol, path) {
-  let scope = path || activeGraph?.path || '.';
+  let scope = path || graphPath || '.';
   assertSingleProject(scope);
   let name = await usageName(symbol, scope, Boolean(path));
   let found = findUsageSites(scope, name);
@@ -453,7 +557,7 @@ export async function usages(symbol, path) {
 export async function getCallChain(options = {}) {
   let { from, to, path } = options;
   if (!from || !to) return { error: 'Both "from" and "to" parameters are required' };
-  let graph = await getGraph(path || activeGraph?.path || '.');
+  let graph = await getGraph(path || graphPath || '.');
   let start = resolveSymbol(graph, from);
   let end = resolveSymbol(graph, to);
   if (start.error) return start;
@@ -481,9 +585,13 @@ export async function getCallChain(options = {}) {
 
 /** @returns {void} */
 export function invalidateCache() {
-  if (!activeGraph) return;
-  let file = graphCacheFile(activeGraph.path);
+  if (!graphPath) return;
+  let file = graphCacheFile(graphPath);
   activeGraph = null;
+  graphPath = null;
+  graphNote = null;
+  clearTimeout(graphIdleTimer);
+  graphIdleTimer = null;
   try {
     if (l(file)) f(file);
   } catch {
