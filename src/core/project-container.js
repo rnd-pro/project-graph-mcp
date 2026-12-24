@@ -91,7 +91,7 @@ export function containerProjects(folder) {
 export function assertSingleProject(folder) {
   let projects = containerProjects(folder);
   if (!projects) return;
-  let dir = realpathSync(path.resolve(folder));
+  let dir = path.resolve(folder);
   throw new ProjectContainerError(
     `Refused: "${dir}" is a folder with several projects (for example ${projects.join(', ')}). `
     + 'The project graph covers one project at a time. Pass the path of one project as "path", '

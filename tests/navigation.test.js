@@ -197,9 +197,11 @@ describe('legend symbols across CLI processes', () => {
 
 describe('navigate', () => {
   it('uses the given path for deps, expand and usages', async () => {
-    let { root } = makeProject();
+    let { root, cache } = makeProject();
     let previous = process.cwd();
+    let previousCache = process.env.PROJECT_GRAPH_CACHE_DIR;
     process.chdir(root);
+    process.env.PROJECT_GRAPH_CACHE_DIR = cache;
     try {
       let server = createServer(() => {});
       await server.handleMessage({
@@ -262,6 +264,11 @@ describe('navigate', () => {
       assert.deepEqual(sites(found), ['core.test.js:2 (module) calls onlyTest']);
     } finally {
       process.chdir(previous);
+      if (previousCache === undefined) {
+        delete process.env.PROJECT_GRAPH_CACHE_DIR;
+      } else {
+        process.env.PROJECT_GRAPH_CACHE_DIR = previousCache;
+      }
     }
   });
 });
