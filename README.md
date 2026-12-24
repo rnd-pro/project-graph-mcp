@@ -99,6 +99,10 @@ Construction targets the class symbol. An explicit constructor is also inspectab
 method, and its calls appear in the class dependency view. `expand` on a class lists
 its methods and their recorded call expressions.
 
+By default the skeleton leaves out file imports (`I`) and web component data (`W`). Request them with `get_skeleton({ path, include: ["imports", "web"] })` or `skeleton <path> --include=imports,web`.
+
+A graph covers one project with at most 32 MiB of source. For a refused folder with several projects pass the path of one project; for a larger project pass a subfolder. Cache entries are limited to 16 MiB and the cache folder to 64 MiB; `cacheNote` in an answer reports a reached cache limit.
+
 Graph reads check file paths and contents before reusing a cached result, including after a restart. A scan uses the current root’s filters and skips nested symlinks. Component metadata comes only from templates and styles in that filtered tree. Import names declared in the source remain visible even when their targets are excluded.
 
 ### Web Dashboard
